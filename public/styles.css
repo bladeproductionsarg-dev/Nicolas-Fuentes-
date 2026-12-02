@@ -280,3 +280,7 @@ main, .card { overflow-wrap: anywhere; }
   h1 { font-size: 2rem; }
   .card { padding: 1.5rem; }
 }
+
+.push-card .push-title { font-size: 1.0625rem; }
+.push-card p:last-of-type { margin-bottom: .75rem; }
+.btns-inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

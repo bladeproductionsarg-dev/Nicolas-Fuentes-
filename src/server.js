@@ -1,7 +1,6 @@
 import { loadConfig, validateConfig } from './config.js';
 import { createPool, migrate } from './db.js';
 import { createApp } from './app.js';
-import { expireHolds } from './availability.js';
 import { getSettings, updateSettings } from './settings.js';
 
 const cfg = loadConfig();
@@ -21,8 +20,8 @@ if (cfg.businessName) {
 const app = createApp({ db, cfg });
 const { deps } = app.locals;
 
-// Libera las retenciones vencidas cada minuto (además de hacerlo antes de cada reserva).
-setInterval(() => expireHolds(db).catch((e) => console.warn('expireHolds:', e.message)), 60000).unref();
+// Las retenciones vencidas se liberan al consultar la agenda o reservar (no hace falta un
+// proceso periódico: así la base de datos puede dormirse cuando no hay uso y no gasta horas gratis).
 
 app.listen(cfg.port, () => {
   const mode = (on, real) => (on ? 'DEMOSTRACIÓN' : real);

@@ -34,6 +34,23 @@ export function driverRoutes(deps, auth) {
 
   r.use('/api/chofer', auth.requireDriver);
 
+  // ── Notificaciones web al celular del chofer ──
+  r.get('/api/chofer/push', wrap(async (req, res) => {
+    res.json({ publicKey: await deps.push.publicKey(), devices: await deps.push.count() });
+  }));
+  r.post('/api/chofer/push/suscribir', wrap(async (req, res) => {
+    await deps.push.subscribe(req.body?.subscription, req.body?.device);
+    res.json({ ok: true, devices: await deps.push.count() });
+  }));
+  r.post('/api/chofer/push/baja', wrap(async (req, res) => {
+    await deps.push.unsubscribe(req.body?.endpoint);
+    res.json({ ok: true, devices: await deps.push.count() });
+  }));
+  r.post('/api/chofer/push/prueba', wrap(async (req, res) => {
+    const r2 = await deps.push.notifyAll({ title: 'Avisos activados', body: 'Así te va a llegar cada reserva nueva.', tag: 'prueba', url: '/chofer' });
+    res.json(r2);
+  }));
+
   r.get('/api/chofer/hoy', wrap(async (req, res) => {
     const today = localParts(now()).date;
     const trips = await agendaForDate(db, today);
@@ -204,7 +221,7 @@ export function driverRoutes(deps, auth) {
     res.json({
       channel: messenger.name,
       messages: rows.map((n) => ({
-        id: n.id, code: n.code, recipient: n.recipient, kind: n.kind, status: n.status, attempts: n.attempts,
+        id: n.id, code: n.code, recipient: n.recipient, kind: n.kind, status: n.status, attempts: n.attempts, channel: n.channel,
         toLabel: n.to_phone ? formatPhone(n.to_phone) : null, body: n.body, error: n.last_error, createdAt: n.created_at,
       })),
     });

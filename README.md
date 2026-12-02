@@ -101,6 +101,15 @@ BASE_URL=http://localhost:3000 python test/e2e/flujo_movil.py
 BASE_URL=http://localhost:3000 python test/e2e/teclado_y_zoom.py
 ```
 
+## Avisos al chofer: notificación web (gratis)
+
+Cada viaje confirmado le llega al chofer como **notificación del navegador** en su celular, aunque tenga el panel cerrado. No necesita WhatsApp, Meta ni ninguna cuenta paga.
+
+- **Android (Chrome):** entrar a `/chofer` y tocar **Activar avisos en este celular** → *Permitir*.
+- **iPhone (iOS 16.4 o más nuevo):** abrir `/chofer` en Safari → *Compartir* → **Agregar a inicio**; abrir el panel desde ese ícono y tocar **Activar avisos**.
+- Se pueden activar en varios dispositivos. Las claves (VAPID) se generan solas y quedan en la base de datos.
+- Si un aviso no llega (por ejemplo, el celular dio de baja los permisos), queda en **Mensajes** con el botón *Reintentar envío*. Si además se configura WhatsApp, se usa como respaldo.
+
 ## Integraciones: qué funciona y qué hay que conectar
 
 | Integración | Sin credenciales | Para conectarla |
@@ -122,7 +131,13 @@ BASE_URL=http://localhost:3000 python test/e2e/teclado_y_zoom.py
 
 ## Despliegue
 
-`render.yaml` define la app y la base en [Render](https://render.com) (Nuevo → *Blueprint* → este repositorio), en planes gratuitos y modo demo. Las credenciales se cargan después en *Environment*. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
+`render.yaml` define la app y la base en [Render](https://render.com) (Nuevo → *Blueprint* → este repositorio), en planes gratuitos y modo demo. Las credenciales se cargan después en *Environment*.
+
+Publicada en https://reservas-viajes.onrender.com (panel: `/chofer`).
+
+**Sin costo:**
+- El plan gratuito de Render apaga la app tras 15 minutos sin visitas. `.github/workflows/mantener-activa.yml` la visita cada 10 minutos para que no se duerma (un servicio prendido todo el mes entra en las 750 horas gratuitas).
+- La base gratuita de Render vence a los 30 días. Para no perder datos, crear un proyecto gratuito en [Neon](https://neon.com) (sin vencimiento) y pegar su cadena de conexión en Render → *Environment* → `DATABASE_URL` (agregando `DATABASE_SSL=true`). La app no consulta la base cuando no hay uso, así que Neon puede dormirse y no gasta horas. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
 
 Funciona en cualquier servicio con Node 20+ y PostgreSQL 13+ (Railway, Fly.io, un VPS…): `npm install --omit=dev && npm start`. Las migraciones se aplican solas al arrancar.
 

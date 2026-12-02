@@ -91,6 +91,17 @@ export async function enqueueNotifications(client, booking, kind, channel) {
   }
 }
 
+/** Contenido de la notificación web para el chofer. */
+export function driverPushPayload(n) {
+  const p = n.params || [];
+  if (n.kind === 'conflict') {
+    const [code, fecha, hora, total, nombre] = p;
+    return { title: 'Pago con horario ocupado', body: `${nombre} pagó ${total} por el ${fecha} a las ${hora} h, pero ese horario ya está tomado. Revisalo en el panel.`, tag: code, url: '/chofer?ver=revisar' };
+  }
+  const [code, fecha, hora, origen, destino, total, nombre] = p;
+  return { title: `Nueva reserva · ${hora} h`, body: `${nombre} · ${fecha} · ${total}\n${origen} → ${destino}`, tag: code, url: '/chofer' };
+}
+
 async function sendClaimed(db, messenger, cfg, rows) {
   if (!rows.length) return [];
   const settings = await getSettings(db);
@@ -98,6 +109,24 @@ async function sendClaimed(db, messenger, cfg, rows) {
   for (const n of rows) {
     const to = n.recipient === 'driver' ? settings.driver_phone || cfg.driverPhone || null : n.to_phone;
     try {
+      // Al chofer primero se le avisa por notificación web (gratis); si no tiene ningún
+      // dispositivo activado o no llega, se usa el canal de mensajes configurado.
+      if (n.recipient === 'driver' && messenger.push) {
+        const r = await messenger.push.notifyAll(driverPushPayload(n));
+        if (r.delivered > 0) {
+          await db.query(
+            `UPDATE notifications SET status = 'sent', sent_at = now(), channel = 'web', last_error = NULL WHERE id = $1`,
+            [n.id],
+          );
+          results.push({ id: n.id, status: 'sent', channel: 'web' });
+          continue;
+        }
+        if (!to) {
+          throw new Error(r.devices
+            ? `No se pudo entregar el aviso web (${r.errors[0] || 'sin respuesta'}). Volvé a activar los avisos en el panel.`
+            : 'No hay ningún celular con avisos activados: entrá al panel y tocá "Activar avisos".');
+        }
+      }
       if (!to) throw new Error('Falta el celular del chofer (cargalo en Ajustes)');
       const r = await messenger.send({ to, body: n.body, template: cfg.messaging.templates[`${n.recipient}:${n.kind}`], params: n.params });
       await db.query(

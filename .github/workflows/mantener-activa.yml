@@ -1,0 +1,16 @@
+# Mantiene despierta la app en el plan gratuito de Render: si pasa 15 minutos sin visitas
+# se apaga y la siguiente carga tarda cerca de un minuto. Esto la visita cada 10 minutos.
+# Solo consulta /healthz, que no usa la base de datos.
+# Si se pasa a un plan pago de Render (Starter), este archivo se puede borrar.
+name: Mantener activa la app
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Visitar /healthz
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 https://reservas-viajes.onrender.com/healthz

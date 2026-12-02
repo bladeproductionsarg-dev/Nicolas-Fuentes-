@@ -1,0 +1,14 @@
+{
+  "name": "Panel del chofer",
+  "short_name": "Mis viajes",
+  "start_url": "/chofer",
+  "scope": "/chofer",
+  "display": "standalone",
+  "background_color": "#f3f4f6",
+  "theme_color": "#ffffff",
+  "lang": "es-AR",
+  "icons": [
+    { "src": "/chofer/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/chofer/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

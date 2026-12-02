@@ -8,19 +8,23 @@ import { createAuth } from './auth.js';
 import { createMaps } from './maps/index.js';
 import { createPayments } from './payments/index.js';
 import { createMessenger } from './messaging/index.js';
+import { createPush } from './push.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
 
 /** Arma la aplicación. Las pruebas pueden inyectar proveedores propios. */
-export function createApp({ db, cfg, maps, payments, messenger }) {
+export function createApp({ db, cfg, maps, payments, messenger, push }) {
   const deps = {
     db,
     cfg,
     maps: maps || createMaps(cfg),
     payments: payments || createPayments(cfg, db),
     messenger: messenger || createMessenger(cfg),
+    push: push || createPush(db, cfg),
   };
+  // Los avisos al chofer salen primero como notificación web.
+  deps.messenger.push = deps.push;
   const auth = createAuth(cfg);
   const app = express();
   app.disable('x-powered-by');
@@ -30,7 +34,7 @@ export function createApp({ db, cfg, maps, payments, messenger }) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });

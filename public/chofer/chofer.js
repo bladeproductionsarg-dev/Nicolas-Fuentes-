@@ -110,6 +110,7 @@ async function renderToday() {
   lastReview = d.reviewCount;
   const list = d.trips.filter((t) => !d.next || t.id !== d.next.id);
   frame(`Hoy, ${d.dateLabel}`,
+    await pushCard(),
     d.reviewCount ? h('div', { class: 'notice warn' }, h('strong', {}, `Tenés ${d.reviewCount} ${d.reviewCount === 1 ? 'caso' : 'casos'} para revisar.`), h('button', { type: 'button', class: 'btn-small', onclick: () => setView('revisar') }, 'Ver')) : null,
     d.next ? tripCard(d.next, { next: true, onChange: renderToday }) : h('div', { class: 'notice info' }, h('strong', {}, 'No hay viajes próximos.')),
     h('h2', { class: 'section-title' }, d.trips.length ? `Viajes de hoy (${d.trips.length})` : 'No hay viajes hoy'),
@@ -370,12 +371,13 @@ async function renderMessages() {
   const d = await api('/api/chofer/mensajes');
   const ST = { sent: ['ok', 'Enviado'], failed: ['err', 'Falló'], pending: ['info', 'En cola'], sending: ['info', 'Enviando'] };
   frame('Mensajes',
-    h('p', {}, d.channel === 'demo' ? 'Canal: demostración (los mensajes no salen; se muestran acá).' : 'Canal: WhatsApp Business.'),
+    h('p', {}, 'Tus avisos llegan como notificación web al celular donde los activaste (sección Hoy). ',
+      d.channel === 'demo' ? 'Los mensajes de WhatsApp al pasajero están en modo demostración: no salen, se muestran acá.' : 'Los del pasajero salen por WhatsApp.'),
     d.messages.length ? null : h('p', {}, 'Todavía no hay mensajes.'),
     d.messages.map((m) => {
       const [cls, label] = ST[m.status] || ['info', m.status];
       return h('div', { class: 'msg' },
-        h('p', {}, h('strong', {}, `${m.recipient === 'driver' ? 'Para vos' : 'Para el pasajero'} · ${m.code}`), ' ', h('span', { class: `pill ${cls}` }, label), m.toLabel ? ` · ${m.toLabel}` : ''),
+        h('p', {}, h('strong', {}, `${m.recipient === 'driver' ? 'Para vos' : 'Para el pasajero'} · ${m.code}`), ' ', h('span', { class: `pill ${cls}` }, label), m.channel === 'web' && m.status === 'sent' ? ' · Notificación web' : m.toLabel ? ` · ${m.toLabel}` : ''),
         h('pre', {}, m.body),
         m.error ? h('p', { class: 'field-error' }, m.error) : null,
         m.status === 'failed' ? h('button', {
@@ -383,6 +385,100 @@ async function renderMessages() {
           onclick: async (e) => { e.currentTarget.disabled = true; await api(`/api/chofer/mensajes/${m.id}/reintentar`, { method: 'POST' }).catch(() => {}); renderMessages(); },
         }, 'Reintentar envío') : null);
     }));
+}
+
+
+// ───────── Notificaciones web ─────────
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function swRegistration() {
+  return navigator.serviceWorker.register('/chofer-sw.js', { scope: '/chofer' });
+}
+
+async function currentSubscription() {
+  if (!pushSupported) return null;
+  const reg = await swRegistration();
+  return reg.pushManager.getSubscription();
+}
+
+async function pushCard() {
+  const box = h('section', { class: 'card push-card', 'aria-live': 'polite' });
+  const title = h('h2', { class: 'push-title' }, 'Avisos de nuevas reservas');
+  const draw = async (msg) => {
+    if (window.__pages) {
+      fill(box, title, h('p', {}, 'En la vista previa no se pueden activar notificaciones. En la página publicada, el chofer las activa acá con un toque.'));
+      return;
+    }
+    if (!pushSupported) {
+      fill(box, title, isIOS && !standalone
+        ? h('p', {}, 'En iPhone: tocá el botón Compartir y después "Agregar a inicio". Abrí el panel desde ese ícono y vas a poder activar los avisos acá.')
+        : h('p', {}, 'Este navegador no permite notificaciones. Probá con Chrome en Android o con Safari en iPhone (agregando el panel a la pantalla de inicio).'));
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      fill(box, title, h('p', {}, 'Las notificaciones están bloqueadas para este sitio. Habilitalas en la configuración del navegador (permisos del sitio) y volvé a entrar.'));
+      return;
+    }
+    let sub = null;
+    try { sub = await currentSubscription(); } catch { /* sin service worker */ }
+    if (sub) {
+      fill(box, title,
+        h('p', {}, h('span', { class: 'pill ok' }, 'Activados en este celular'), ' Te llega una notificación cada vez que se confirma un viaje, aunque tengas el panel cerrado.'),
+        msg ? h('p', { class: 'hint' }, msg) : null,
+        h('div', { class: 'btns-inline' },
+          h('button', { type: 'button', class: 'btn-small', onclick: test }, 'Enviar una prueba'),
+          h('button', { type: 'button', class: 'btn-small btn-link', onclick: off }, 'Desactivar')));
+    } else {
+      fill(box, title,
+        h('p', {}, 'Activá los avisos para que te llegue una notificación al celular con cada reserva pagada. Es gratis y no necesita WhatsApp.'),
+        msg ? h('p', { class: 'field-error' }, msg) : null,
+        h('button', { type: 'button', class: 'btn-primary', onclick: on }, 'Activar avisos en este celular'));
+    }
+  };
+  async function on(e) {
+    e.currentTarget.disabled = true;
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return draw('Para recibir avisos tenés que tocar "Permitir".');
+      const { publicKey } = await api('/api/chofer/push');
+      const reg = await swRegistration();
+      await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+      await api('/api/chofer/push/suscribir', { method: 'POST', body: { subscription: sub.toJSON(), device: navigator.userAgent.slice(0, 120) } });
+      await api('/api/chofer/push/prueba', { method: 'POST' }).catch(() => {});
+      draw('Listo. Te mandamos una notificación de prueba.');
+    } catch (err) {
+      draw(`No se pudieron activar: ${err.message}`);
+    }
+  }
+  async function test() {
+    const r = await api('/api/chofer/push/prueba', { method: 'POST' }).catch((err) => ({ error: err.message }));
+    draw(r.error ? r.error : r.delivered ? 'Notificación de prueba enviada.' : 'No se pudo entregar. Desactivá y volvé a activar los avisos.');
+  }
+  async function off() {
+    const sub = await currentSubscription().catch(() => null);
+    if (sub) {
+      await api('/api/chofer/push/baja', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+    draw();
+  }
+  await draw();
+  return box;
+}
+
+if (pushSupported) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'nueva-reserva' && (view === 'hoy' || view === 'agenda' || view === 'mensajes')) render();
+  });
 }
 
 // ───────── Login ─────────

@@ -9,8 +9,9 @@ import { loadConfig } from '../src/config.js';
 import { createPool, migrate } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { setNow } from '../src/time.js';
+import { createPush } from '../src/push.js';
 
-export async function startEnv({ cfgOverrides = {}, payments, messenger, maps } = {}) {
+export async function startEnv({ cfgOverrides = {}, payments, messenger, maps, pushSend } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'reservas-test-'));
   fs.chmodSync(base, 0o777);
   const port = 20000 + crypto.randomInt(20000);
@@ -26,7 +27,8 @@ export async function startEnv({ cfgOverrides = {}, payments, messenger, maps } 
 
   const cfg = loadConfig({ databaseUrl: 'x', appEnv: 'demo', publicUrl: 'http://localhost', sessionSecret: 'test-secret', driverPassword: 'demo1234', ...cfgOverrides });
   cfg.demo = { maps: true, payments: !payments, messaging: !messenger, any: true };
-  const app = createApp({ db, cfg, payments: payments?.(cfg, db), messenger, maps });
+  const push = pushSend ? createPush(db, cfg, { sendImpl: pushSend }) : undefined;
+  const app = createApp({ db, cfg, payments: payments?.(cfg, db), messenger, maps, push });
   const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
   const url = `http://127.0.0.1:${server.address().port}`;
 
