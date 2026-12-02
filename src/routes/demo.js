@@ -25,11 +25,11 @@ export function demoRoutes(deps) {
   r.post('/api/demo/checkout/:id', wrap(async (req, res) => {
     const outcome = req.body?.outcome;
     if (!['approve', 'pending', 'reject'].includes(outcome)) throw new AppError(400, 'outcome', 'Opción inválida');
-    const paymentId = await payments.simulate(req.params.id, outcome);
+    const paymentId = await payments.demo.simulate(req.params.id, outcome);
     if (!paymentId) throw new AppError(404, 'not_found', 'Pago inexistente');
     const times = Math.min(Math.max(Number(req.body?.notifyTimes) || 1, 1), 3);
     const results = [];
-    for (let i = 0; i < times; i++) results.push((await processPaymentId(deps, paymentId)).outcome);
+    for (let i = 0; i < times; i++) results.push((await processPaymentId(deps, paymentId, 'demo')).outcome);
     res.json({ paymentId, results });
   }));
 
@@ -42,8 +42,8 @@ export function demoRoutes(deps) {
       [req.params.code, req.body?.t],
     );
     if (!rows.length) throw new AppError(404, 'not_found', 'No hay un pago pendiente para acreditar');
-    await payments.settle(rows[0].id, outcome);
-    const result = await processPaymentId(deps, rows[0].id);
+    await payments.demo.settle(rows[0].id, outcome);
+    const result = await processPaymentId(deps, rows[0].id, 'demo');
     res.json({ outcome: result.outcome });
   }));
 

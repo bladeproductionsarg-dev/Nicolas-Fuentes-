@@ -9,17 +9,20 @@ import { createMaps } from './maps/index.js';
 import { createPayments } from './payments/index.js';
 import { createMessenger } from './messaging/index.js';
 import { createPush } from './push.js';
+import { createMpAccount } from './payments/account.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
 
 /** Arma la aplicación. Las pruebas pueden inyectar proveedores propios. */
-export function createApp({ db, cfg, maps, payments, messenger, push }) {
+export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }) {
+  const mpAccount = createMpAccount({ db, cfg, ...(mpFetch ? { fetchImpl: mpFetch } : {}) });
   const deps = {
     db,
     cfg,
+    mpAccount,
     maps: maps || createMaps(cfg),
-    payments: payments || createPayments(cfg, db),
+    payments: createPayments(cfg, db, mpAccount, mpFactory ? { mpFactory } : {}),
     messenger: messenger || createMessenger(cfg),
     push: push || createPush(db, cfg),
   };
@@ -43,7 +46,7 @@ export function createApp({ db, cfg, maps, payments, messenger, push }) {
   app.get('/healthz', (req, res) => res.json({ ok: true }));
   app.use(publicRoutes(deps));
   app.use(driverRoutes(deps, auth));
-  if (deps.payments.name === 'demo' && cfg.appEnv !== 'production') {
+  if (cfg.appEnv !== 'production') {
     app.use(demoRoutes(deps));
     app.get('/demo/pago/:id', (req, res) => res.sendFile(path.join(publicDir, 'demo', 'pago.html')));
   }

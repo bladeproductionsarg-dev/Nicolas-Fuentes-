@@ -18,6 +18,10 @@ function validDateTime(date, time) {
 export function publicRoutes(deps) {
   const { db, cfg, maps, payments } = deps;
   const r = express.Router();
+  const demoFlags = async () => {
+    const live = await payments.live();
+    return { ...cfg.demo, payments: !live, any: cfg.demo.maps || cfg.demo.messaging || !live };
+  };
 
   r.get('/api/config', wrap(async (req, res) => {
     const s = await getSettings(db);
@@ -28,7 +32,7 @@ export function publicRoutes(deps) {
       slotStepMin: s.slot_step_min,
       holdMin: s.hold_min,
       paymentMethods: cfg.paymentMethods.map((id) => ({ id, label: PAYMENT_METHOD_LABELS[id] || id })),
-      demo: cfg.demo,
+      demo: await demoFlags(),
       appEnv: cfg.appEnv,
     });
   }));
@@ -83,17 +87,17 @@ export function publicRoutes(deps) {
   // Notificación de Mercado Pago. Se valida la firma y luego se consulta el pago en la API:
   // el estado, el importe, la moneda y la reserva asociada se verifican del lado del servidor.
   r.post('/api/webhooks/mercadopago', wrap(async (req, res) => {
-    const v = payments.verifyWebhook({ headers: req.headers, query: req.query, body: req.body });
+    const v = payments.mp.verifyWebhook({ headers: req.headers, query: req.query, body: req.body });
     const log = (valid, result) => db.query(
       'INSERT INTO webhook_events (provider, query, body, valid, result) VALUES ($1,$2,$3,$4,$5)',
-      [payments.name, req.query, req.body ?? null, valid, result],
+      ['mercadopago', req.query, req.body ?? null, valid, result],
     ).catch(() => {});
     if (!v.ok) {
       await log(false, v.reason);
       return res.status(v.ignored ? 200 : 401).json({ ok: false });
     }
     try {
-      const result = await processPaymentId(deps, v.paymentId);
+      const result = await processPaymentId(deps, v.paymentId, 'mercadopago');
       await log(true, result.outcome);
       res.json({ ok: true });
     } catch (err) {
@@ -102,6 +106,17 @@ export function publicRoutes(deps) {
       res.status(err.status === 404 ? 200 : 500).json({ ok: false });
     }
   }));
+
+  // Vuelta de Mercado Pago después de que el cliente autoriza la conexión de su cuenta.
+  r.get('/api/mercadopago/callback', async (req, res) => {
+    try {
+      await deps.mpAccount.handleCallback(req.query.code, req.query.state);
+      res.redirect('/chofer?ver=ajustes&mp=conectado');
+    } catch (err) {
+      console.warn('Conexión con Mercado Pago:', err.message);
+      res.redirect(`/chofer?ver=ajustes&mp=error&motivo=${encodeURIComponent(err.message).slice(0, 300)}`);
+    }
+  });
 
   return r;
 }

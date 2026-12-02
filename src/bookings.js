@@ -8,14 +8,9 @@ import {
   now as clockNow, localToDate, localParts, addMinutes, formatLongDate, formatTime, formatArs,
 } from './time.js';
 
-export class AppError extends Error {
-  constructor(status, code, message, extra = {}) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    Object.assign(this, extra);
-  }
-}
+import { AppError } from './errors.js';
+
+export { AppError };
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newCode() {
@@ -146,7 +141,7 @@ export async function createBookingAndCheckout(deps, input) {
   if (name.length < 2 || name.length > 80) throw new AppError(400, 'name', 'Escribí tu nombre.', { field: 'name' });
   const phone = normalizeArPhone(input.phone);
   if (!phone) throw new AppError(400, 'phone', 'Revisá el celular: escribí el código de área sin 0 y el número sin 15. Por ejemplo: 11 2345 6789.', { field: 'phone' });
-  if (!cfg.paymentMethods.includes(payments.method)) throw new AppError(400, 'payment_method', 'Ese medio de pago no está habilitado.');
+  if (!cfg.paymentMethods.includes('mercadopago')) throw new AppError(400, 'payment_method', 'Ese medio de pago no está habilitado.');
 
   let booking;
   try {
@@ -206,8 +201,10 @@ async function openCheckout({ db, payments, cfg }, booking) {
   const settings = await getSettings(db);
   const returnUrl = `${cfg.publicUrl}/reserva/${booking.code}?t=${booking.access_token}`;
   let chk;
+  let provider;
   try {
-    chk = await payments.createCheckout(booking, {
+    provider = await payments.active();
+    chk = await provider.createCheckout(booking, {
       returnUrl,
       title: `Viaje ${formatLongDate(booking.start_at)} ${formatTime(booking.start_at)} h · ${settings.business_name}`,
     });
@@ -218,7 +215,7 @@ async function openCheckout({ db, payments, cfg }, booking) {
   }
   await db.query(
     'INSERT INTO checkouts (id, booking_id, provider, redirect_url, amount) VALUES ($1,$2,$3,$4,$5)',
-    [chk.id, booking.id, payments.name, chk.redirectUrl, booking.total_ars],
+    [chk.id, booking.id, provider.name, chk.redirectUrl, booking.total_ars],
   );
   return { id: chk.id, redirectUrl: chk.redirectUrl };
 }
@@ -287,8 +284,8 @@ const REVERSED = new Set(['refunded', 'charged_back']);
  * Aplica el estado real de un pago (consultado al proveedor) a su reserva.
  * Es idempotente: procesar dos veces el mismo pago no cambia nada ni genera avisos nuevos.
  */
-export async function applyPayment(deps, info) {
-  const { db, payments, messenger, cfg } = deps;
+export async function applyPayment(deps, info, providerName = 'mercadopago') {
+  const { db, messenger, cfg } = deps;
   const result = await tx(db, async (c) => {
     const ref = String(info.externalReference || '');
     const { rows: [b] } = /^[0-9a-f-]{36}$/i.test(ref)
@@ -297,7 +294,7 @@ export async function applyPayment(deps, info) {
 
     const { rows: [prev] } = await c.query(
       'SELECT * FROM payments WHERE provider = $1 AND provider_payment_id = $2 FOR UPDATE',
-      [payments.name, info.id],
+      [providerName, info.id],
     );
     let payRow;
     if (prev) {
@@ -309,7 +306,7 @@ export async function applyPayment(deps, info) {
       ({ rows: [payRow] } = await c.query(
         `INSERT INTO payments (booking_id, provider, provider_payment_id, status, status_detail, amount, currency, raw)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [b?.id ?? null, payments.name, info.id, info.status, info.statusDetail, info.amount, info.currency, info.raw],
+        [b?.id ?? null, providerName, info.id, info.status, info.statusDetail, info.amount, info.currency, info.raw],
       ));
     }
     const flagPayment = (reason) => c.query('UPDATE payments SET review_reason = COALESCE(review_reason, $2) WHERE id = $1', [payRow.id, reason]);
@@ -399,9 +396,10 @@ async function expireHoldsExcept(c, bookingId) {
 }
 
 /** Consulta el pago al proveedor y lo aplica (usado por el webhook). */
-export async function processPaymentId(deps, paymentId) {
-  const info = await deps.payments.getPayment(paymentId);
-  return applyPayment(deps, info);
+export async function processPaymentId(deps, paymentId, providerName = 'mercadopago') {
+  const provider = deps.payments.get(providerName);
+  const info = await provider.getPayment(paymentId);
+  return applyPayment(deps, info, provider.name);
 }
 
 /** Si se perdió una notificación, al consultar el estado se busca el pago en el proveedor (máx. cada 10 s). */
@@ -416,8 +414,10 @@ export async function reconcile(deps, booking) {
   );
   if (!rows.length) return false;
   try {
-    const list = await deps.payments.searchByReference(booking.id);
-    for (const p of list.reverse()) await applyPayment(deps, p);
+    const { rows: [chk] } = await deps.db.query('SELECT provider FROM checkouts WHERE booking_id = $1 ORDER BY created_at DESC LIMIT 1', [booking.id]);
+    const provider = deps.payments.get(chk?.provider);
+    const list = await provider.searchByReference(booking.id);
+    for (const p of list.reverse()) await applyPayment(deps, p, provider.name);
     return list.length > 0;
   } catch (err) {
     console.warn('No se pudo consultar el pago:', err.message);

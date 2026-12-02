@@ -109,7 +109,11 @@ async function renderToday() {
   const d = await api('/api/chofer/hoy');
   lastReview = d.reviewCount;
   const list = d.trips.filter((t) => !d.next || t.id !== d.next.id);
+  const mp = await api('/api/chofer/mercadopago').catch(() => null);
   frame(`Hoy, ${d.dateLabel}`,
+    mp && mp.oauthEnabled && !mp.connected ? h('div', { class: 'notice warn' },
+      h('strong', {}, 'Conectá tu Mercado Pago para cobrar las reservas.'),
+      h('a', { class: 'btn btn-small', href: '/api/chofer/mercadopago/conectar' }, 'Conectar Mercado Pago')) : null,
     await pushCard(),
     d.reviewCount ? h('div', { class: 'notice warn' }, h('strong', {}, `Tenés ${d.reviewCount} ${d.reviewCount === 1 ? 'caso' : 'casos'} para revisar.`), h('button', { type: 'button', class: 'btn-small', onclick: () => setView('revisar') }, 'Ver')) : null,
     d.next ? tripCard(d.next, { next: true, onChange: renderToday }) : h('div', { class: 'notice info' }, h('strong', {}, 'No hay viajes próximos.')),
@@ -321,7 +325,14 @@ async function renderSettings() {
     out.scrollIntoView({ block: 'center' });
   }
 
+  const params = new URLSearchParams(location.search);
+  const mpResult = params.get('mp');
+  if (mpResult) history.replaceState({ v: 'ajustes' }, '', '/chofer?ver=ajustes');
+
   frame('Tarifa y ajustes',
+    mpResult === 'conectado' ? h('div', { class: 'notice ok', role: 'status' }, h('strong', {}, 'Mercado Pago conectado.'), 'Desde ahora los pagos de los pasajeros entran a esta cuenta.') : null,
+    mpResult === 'error' ? h('div', { class: 'notice err', role: 'alert' }, h('strong', {}, 'No se pudo conectar Mercado Pago.'), params.get('motivo') || 'Probá de nuevo.') : null,
+    mpCard(s.mercadopago),
     h('form', { class: 'card', onsubmit: submit, novalidate: true },
       ...field('ratePerKm', 'Tarifa por kilómetro ($)', 'El precio de cada viaje es kilómetros × esta tarifa.', { type: 'number', min: '1', step: '1', inputmode: 'numeric' }),
       ...field('marginMin', 'Margen entre viajes (minutos)', 'Tiempo libre que se reserva después de cada viaje para volver o prepararse.', { type: 'number', min: '0', step: '5', inputmode: 'numeric' }),
@@ -340,8 +351,42 @@ async function renderSettings() {
       h('h2', {}, 'Conexiones'),
       h('ul', {},
         h('li', {}, 'Mapas: ', h('strong', {}, INTEG.maps[s.integrations.maps])),
-        h('li', {}, 'Pagos: ', h('strong', {}, INTEG.payments[s.integrations.payments])),
-        h('li', {}, 'Mensajes: ', h('strong', {}, INTEG.messaging[s.integrations.messaging])))));
+        h('li', {}, 'Pagos: ', h('strong', {}, s.mercadopago?.connected || s.mercadopago?.usingAgencyToken ? 'Mercado Pago' : INTEG.payments.demo)),
+        h('li', {}, 'Mensajes al pasajero: ', h('strong', {}, INTEG.messaging[s.integrations.messaging])),
+        h('li', {}, 'Avisos al chofer: ', h('strong', {}, 'Notificación web')))));
+}
+
+/** Tarjeta para conectar la cuenta de Mercado Pago del cliente (los pagos le entran a él). */
+function mpCard(st) {
+  if (!st) return null;
+  const box = h('section', { class: 'card' }, h('h2', {}, 'Cobros con Mercado Pago'));
+  if (st.connected) {
+    box.append(
+      h('p', {}, h('span', { class: 'pill ok' }, 'Conectado'), ' ', st.nickname ? `Cuenta: ${st.nickname}.` : '', st.live === false ? ' (modo prueba)' : ''),
+      h('p', { class: 'hint' }, 'Los pagos de los pasajeros entran directo a esta cuenta de Mercado Pago.'),
+      h('button', {
+        type: 'button', class: 'btn-small btn-danger',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Tocá otra vez para desconectar'; return; }
+          await api('/api/chofer/mercadopago/desconectar', { method: 'POST' }).catch(() => {});
+          setView('ajustes', false);
+        },
+      }, 'Desconectar'),
+    );
+  } else if (st.oauthEnabled) {
+    box.append(
+      h('p', {}, st.usingAgencyToken
+        ? 'Ahora se cobra con la cuenta de prueba de la agencia. Conectá tu cuenta para recibir los pagos de los pasajeros.'
+        : 'Conectá tu cuenta para empezar a recibir los pagos de los pasajeros. Vas a entrar con tu usuario de Mercado Pago y tocar "Autorizar"; no compartís tu contraseña con nadie.'),
+      h('a', { class: 'btn btn-primary', href: '/api/chofer/mercadopago/conectar' }, 'Conectar Mercado Pago'),
+    );
+  } else {
+    box.append(h('p', {}, st.usingAgencyToken
+      ? 'Se cobra con la cuenta de Mercado Pago configurada por la agencia.'
+      : 'Los pagos están en modo demostración. Para cobrar de verdad falta configurar la aplicación de Mercado Pago de la agencia.'));
+  }
+  return box;
 }
 
 // ───────── Revisar ─────────

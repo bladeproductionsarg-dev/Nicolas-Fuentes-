@@ -24,8 +24,12 @@ export function loadConfig(overrides = {}) {
       googleApiKey: env('GOOGLE_MAPS_API_KEY'),
     },
     mercadopago: {
-      provider: env('PAYMENTS_PROVIDER', env('MP_ACCESS_TOKEN') ? 'mercadopago' : 'demo'),
+      provider: env('MP_ACCESS_TOKEN') || (env('MP_CLIENT_ID') && env('MP_CLIENT_SECRET')) ? 'mercadopago' : 'demo',
       accessToken: env('MP_ACCESS_TOKEN'),
+      // Aplicación de la agencia para que cada cliente conecte su cuenta ("Conectar Mercado Pago").
+      clientId: env('MP_CLIENT_ID'),
+      clientSecret: env('MP_CLIENT_SECRET'),
+      oauthTest: env('MP_OAUTH_TEST', 'false') === 'true',
       webhookSecret: env('MP_WEBHOOK_SECRET'),
       useSandbox: env('MP_USE_SANDBOX', 'false') === 'true',
       binaryMode: env('MP_BINARY_MODE', 'false') === 'true',
@@ -65,8 +69,7 @@ export function validateConfig(cfg) {
     if (!cfg.driverPassword || cfg.driverPassword.length < 10) problems.push('DRIVER_PASSWORD (10+ caracteres)');
     if (!/^https:\/\//.test(cfg.publicUrl)) problems.push('PUBLIC_URL (https://…)');
     if (cfg.demo.maps) problems.push('GOOGLE_MAPS_API_KEY');
-    if (cfg.demo.payments) problems.push('MP_ACCESS_TOKEN');
-    if (cfg.mercadopago.provider === 'mercadopago' && !cfg.mercadopago.webhookSecret) problems.push('MP_WEBHOOK_SECRET');
+    if (cfg.demo.payments) problems.push('MP_CLIENT_ID y MP_CLIENT_SECRET (o MP_ACCESS_TOKEN)');
     if (cfg.demo.messaging) problems.push('WHATSAPP_TOKEN y WHATSAPP_PHONE_NUMBER_ID');
   }
   return problems;

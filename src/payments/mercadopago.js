@@ -6,14 +6,21 @@ import crypto from 'node:crypto';
 
 const API = 'https://api.mercadopago.com';
 
-export function createMercadoPago(cfg, { fetchImpl = fetch } = {}) {
+export function createMercadoPago(cfg, { fetchImpl = fetch, getToken } = {}) {
   const mp = cfg.mercadopago;
 
   async function call(path, { method = 'GET', body, idempotencyKey } = {}) {
+    // Token de la cuenta del cliente conectada por OAuth o, si no hay, el de la configuración.
+    const token = getToken ? await getToken() : mp.accessToken;
+    if (!token) {
+      const err = new Error('Mercado Pago no está conectado');
+      err.status = 503;
+      throw err;
+    }
     const res = await fetchImpl(`${API}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${mp.accessToken}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}),
       },
@@ -71,11 +78,11 @@ export function createMercadoPago(cfg, { fetchImpl = fetch } = {}) {
       const type = query.type || query.topic || body?.type || body?.topic;
       const dataId = query['data.id'] || body?.data?.id || (type === 'payment' ? query.id : undefined);
       if (type !== 'payment' || !dataId) return { ok: false, reason: 'ignored', ignored: true };
-      if (!mp.webhookSecret) {
-        // Sin clave secreta (solo pruebas): igual se consulta el pago en la API antes de confirmar nada.
-        return cfg.appEnv === 'production' ? { ok: false, reason: 'missing_secret' } : { ok: true, paymentId: String(dataId), unsigned: true };
-      }
       const sig = String(headers['x-signature'] || '');
+      // Sin firma o sin clave configurada se acepta el aviso, pero nunca se confía en su contenido:
+      // estado, importe, moneda y reserva se consultan siempre en la API con el token propio.
+      // Si llega una firma y hay clave, tiene que ser válida.
+      if (!sig || !mp.webhookSecret) return { ok: true, paymentId: String(dataId), unsigned: true };
       const requestId = String(headers['x-request-id'] || '');
       const parts = Object.fromEntries(sig.split(',').map((kv) => kv.trim().split('=').map((s) => s.trim())));
       if (!parts.ts || !parts.v1) return { ok: false, reason: 'bad_signature' };

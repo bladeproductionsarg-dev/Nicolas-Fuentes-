@@ -34,6 +34,19 @@ export function driverRoutes(deps, auth) {
 
   r.use('/api/chofer', auth.requireDriver);
 
+  // ── Cuenta de Mercado Pago del cliente (OAuth) ──
+  r.get('/api/chofer/mercadopago', wrap(async (req, res) => {
+    res.json(await deps.mpAccount.status());
+  }));
+  // Navegación (no fetch): lleva al cliente a Mercado Pago para que autorice.
+  r.get('/api/chofer/mercadopago/conectar', wrap(async (req, res) => {
+    res.redirect(await deps.mpAccount.authorizationUrl());
+  }));
+  r.post('/api/chofer/mercadopago/desconectar', wrap(async (req, res) => {
+    await deps.mpAccount.disconnect();
+    res.json(await deps.mpAccount.status());
+  }));
+
   // ── Notificaciones web al celular del chofer ──
   r.get('/api/chofer/push', wrap(async (req, res) => {
     res.json({ publicKey: await deps.push.publicKey(), devices: await deps.push.count() });
@@ -158,7 +171,7 @@ export function driverRoutes(deps, auth) {
   }));
 
   r.get('/api/chofer/ajustes', wrap(async (req, res) => {
-    res.json(settingsView(await getSettings(db), cfg));
+    res.json({ ...settingsView(await getSettings(db), cfg), mercadopago: await deps.mpAccount.status() });
   }));
 
   r.put('/api/chofer/ajustes', wrap(async (req, res) => {
@@ -284,7 +297,7 @@ function settingsView(s, cfg) {
     horizonDays: s.horizon_days,
     integrations: {
       maps: cfg.demo.maps ? 'demo' : 'google',
-      payments: cfg.demo.payments ? 'demo' : (cfg.mercadopago.accessToken.startsWith('TEST-') ? 'mercadopago_test' : 'mercadopago'),
+      payments: cfg.demo.payments ? 'demo' : 'mercadopago',
       messaging: cfg.demo.messaging ? 'demo' : 'whatsapp',
     },
   };

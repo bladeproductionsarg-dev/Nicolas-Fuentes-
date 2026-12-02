@@ -44,7 +44,7 @@ const webhook = (paymentId, headers) => env.call('POST', `/api/webhooks/mercadop
 before(async () => {
   env = await startEnv({
     cfgOverrides: { mercadopago: { provider: 'mercadopago', accessToken: 'TEST-123', webhookSecret: SECRET, binaryMode: false } },
-    payments: (cfg) => createMercadoPago(cfg, { fetchImpl: fakeFetch }),
+    payments: (cfg, opts) => createMercadoPago(cfg, { ...opts, fetchImpl: fakeFetch }),
   });
 });
 after(async () => { await env.stop(); });
@@ -92,16 +92,19 @@ test('volver del checkout sin pago real no confirma el viaje', async () => {
   assert.equal(v.data.status, 'hold');
 });
 
-test('firma inválida: se rechaza y no cambia nada', async () => {
+test('firma inválida: se rechaza; un aviso sin firma solo se usa para consultar la API', async () => {
   const { quote, booking } = await env.hold({ date: '2026-12-04', time: '09:00' });
   const id = await bookingId(booking.data.code);
   mpPayments.set('2001', { id: 2001, status: 'approved', transaction_amount: quote.quote.total, currency_id: 'ARS', external_reference: id });
   const bad = await webhook('2001', { 'x-signature': 'ts=1,v1=deadbeef', 'x-request-id': 'x' });
   assert.equal(bad.status, 401);
-  const none = await webhook('2001', {});
-  assert.equal(none.status, 401);
   const { rows } = await env.db.query('SELECT status FROM bookings WHERE id = $1', [id]);
   assert.equal(rows[0].status, 'hold');
+  // Sin firma: no se confía en el aviso, pero se consulta el pago real en la API (que sí está aprobado).
+  const none = await webhook('2001', {});
+  assert.equal(none.status, 200);
+  const { rows: after } = await env.db.query('SELECT status FROM bookings WHERE id = $1', [id]);
+  assert.equal(after[0].status, 'confirmed');
 });
 
 test('importe o moneda distintos: no se confirma y queda para revisar', async () => {
