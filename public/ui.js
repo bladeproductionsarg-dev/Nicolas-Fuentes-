@@ -85,10 +85,44 @@ export function uuid() {
 export function demoBanner(demo) {
   if (!demo?.any) return null;
   const parts = [];
-  if (demo.payments) parts.push('pagos simulados');
-  if (demo.maps) parts.push('direcciones y distancias de ejemplo');
-  if (demo.messaging) parts.push('mensajes simulados');
-  return h('div', { class: 'demo-banner', role: 'note' }, `MODO DEMOSTRACIÓN · ${parts.join(' · ')} · no se cobra dinero real`);
+  if (demo.payments) parts.push('pagos');
+  if (demo.maps) parts.push('direcciones');
+  if (demo.messaging) parts.push('mensajes');
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}` : parts[0];
+  return h('div', { class: 'demo-banner', role: 'note' }, `Modo demostración: ${list} simulados. No se cobra dinero real.`);
+}
+
+const ICONS = {
+  phone: '<path d="M6.6 3.5h2.6l1.3 3.6-1.8 1.2a10 10 0 0 0 4.9 4.9l1.2-1.8 3.6 1.3v2.6a1.7 1.7 0 0 1-1.8 1.7A13.6 13.6 0 0 1 4.9 5.3a1.7 1.7 0 0 1 1.7-1.8z"/>',
+  map: '<path d="M10 17.5s5.5-5 5.5-9.2a5.5 5.5 0 0 0-11 0c0 4.2 5.5 9.2 5.5 9.2z"/><circle cx="10" cy="8.3" r="2"/>',
+  chat: '<path d="M4 15.5 5 12.6A6.5 6.5 0 1 1 7.4 15l-3.4.5z"/>',
+  left: '<path d="M12.5 4.5 7 10l5.5 5.5"/>',
+  right: '<path d="M7.5 4.5 13 10l-5.5 5.5"/>',
+};
+/** Ícono SVG de trazo, decorativo. */
+export function icon(name) {
+  const span = document.createElement('span');
+  span.setAttribute('aria-hidden', 'true');
+  span.style.display = 'inline-flex';
+  span.innerHTML = `<svg class="icon-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+  return span;
+}
+
+/** Reinicia una animación CSS agregando la clase de nuevo. */
+export function animate(el, cls) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+/** Ícono de confirmación con trazo animado. */
+export function checkIcon() {
+  const span = document.createElement('span');
+  span.className = 'icon';
+  span.setAttribute('aria-hidden', 'true');
+  span.innerHTML = '<svg class="check-anim" viewBox="0 0 56 56" width="100%" height="100%"><circle class="disc" cx="28" cy="28" r="26"/><circle class="ring" cx="28" cy="28" r="26" transform="rotate(-90 28 28)"/><path d="M17.5 28.5l7 7 14-15"/></svg>';
+  return span;
 }
 
 /**
@@ -139,7 +173,7 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
     combo.hidden = true;
     pickedBox.hidden = false;
     pickedBox.replaceChildren(
-      h('span', { class: 'txt' }, '✓ ', picked.text),
+      h('span', { class: 'txt' }, picked.text),
       h('button', { type: 'button', class: 'btn-small', onclick: () => { picked = null; onPick(null); showPicked(); input.focus(); input.select(); } }, 'Cambiar'),
     );
   }

@@ -1,5 +1,5 @@
 // Panel privado del chofer.
-import { api, h, $, fill, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '../ui.js';
+import { api, h, $, fill, animate, icon, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '../ui.js';
 
 const main = $('#contenido');
 let config = null;
@@ -35,6 +35,7 @@ function tabs(reviewCount) {
 let lastReview = 0;
 function frame(title, ...content) {
   fill(main, tabs(lastReview), h('h1', { tabindex: '-1' }, title), ...content);
+  animate(main, 'enter');
   main.querySelector('h1').focus({ preventScroll: true });
 }
 
@@ -81,9 +82,9 @@ function tripCard(t, { next = false, onChange } = {}) {
       h('dt', {}, 'Celular'), h('dd', {}, t.passengerPhoneLabel),
       t.notes ? [h('dt', {}, 'Notas'), h('dd', {}, t.notes)] : null),
     h('div', { class: 'btns' },
-      h('a', { class: 'btn', href: `tel:+${t.passengerPhone}` }, '📞 Llamar'),
-      h('a', { class: 'btn', href: mapsUrl(t), target: '_blank', rel: 'noopener' }, '🗺️ Ver en mapa'),
-      h('a', { class: 'btn', href: `https://wa.me/${t.passengerPhone}`, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
+      h('a', { class: 'btn', href: `tel:+${t.passengerPhone}` }, icon('phone'), 'Llamar'),
+      h('a', { class: 'btn', href: mapsUrl(t), target: '_blank', rel: 'noopener' }, icon('map'), 'Mapa'),
+      h('a', { class: 'btn', href: `https://wa.me/${t.passengerPhone}`, target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'),
       onChange && t.status !== 'cancelled' ? h('button', {
         type: 'button', class: 'btn-danger',
         onclick: async (e) => {
@@ -111,7 +112,7 @@ async function renderToday() {
   frame(`Hoy, ${d.dateLabel}`,
     d.reviewCount ? h('div', { class: 'notice warn' }, h('strong', {}, `Tenés ${d.reviewCount} ${d.reviewCount === 1 ? 'caso' : 'casos'} para revisar.`), h('button', { type: 'button', class: 'btn-small', onclick: () => setView('revisar') }, 'Ver')) : null,
     d.next ? tripCard(d.next, { next: true, onChange: renderToday }) : h('div', { class: 'notice info' }, h('strong', {}, 'No hay viajes próximos.')),
-    h('h2', {}, d.trips.length ? `Viajes de hoy (${d.trips.length})` : 'No hay viajes hoy'),
+    h('h2', { class: 'section-title' }, d.trips.length ? `Viajes de hoy (${d.trips.length})` : 'No hay viajes hoy'),
     list.map((t) => tripCard(t, { onChange: renderToday })));
 }
 
@@ -127,9 +128,9 @@ async function renderAgenda() {
   frame('Agenda',
     h('label', { for: 'fecha' }, 'Fecha'),
     h('div', { class: 'datebar' },
-      h('button', { type: 'button', 'aria-label': 'Día anterior', onclick: () => shift(-1) }, '‹'),
+      h('button', { type: 'button', 'aria-label': 'Día anterior', onclick: () => shift(-1) }, icon('left')),
       input,
-      h('button', { type: 'button', 'aria-label': 'Día siguiente', onclick: () => shift(1) }, '›')),
+      h('button', { type: 'button', 'aria-label': 'Día siguiente', onclick: () => shift(1) }, icon('right'))),
     content);
   try {
     const d = await api(`/api/chofer/agenda?date=${agendaDate}`);
@@ -359,7 +360,7 @@ async function renderReview() {
       h('p', {}, h('strong', {}, p.reason)),
       h('p', {}, `Pago ${p.providerPaymentId} · ${money(p.amount)} · estado ${p.status}`),
       p.code ? h('p', {}, `Reserva ${p.code} · ${p.passengerName} · ${p.passengerPhoneLabel}${p.when ? ` · ${p.when}` : ''}`) : null,
-      p.passengerPhone ? h('a', { class: 'btn', href: `tel:+${p.passengerPhone}` }, '📞 Llamar') : null, ' ',
+      p.passengerPhone ? h('a', { class: 'btn', href: `tel:+${p.passengerPhone}` }, icon('phone'), 'Llamar') : null, ' ',
       h('button', { type: 'button', onclick: resolve(`/api/chofer/revisar/pago/${p.id}/resolver`) }, 'Marcar como resuelto'))));
 }
 

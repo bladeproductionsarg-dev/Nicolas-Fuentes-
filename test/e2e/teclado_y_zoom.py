@@ -27,7 +27,7 @@ with sync_playwright() as p:
     pg.keyboard.type("cabildo")
     pg.wait_for_selector("#origen-lista li")
     pg.keyboard.press("ArrowDown"); pg.keyboard.press("Enter")
-    expect(pg.get_by_text("✓ Av. Cabildo 2000")).to_be_visible()
+    expect(pg.get_by_text("Av. Cabildo 2000, Belgrano")).to_be_visible()
     pg.get_by_role("combobox", name="¿A dónde vas?").focus()
     pg.keyboard.type("aeroparque")
     pg.wait_for_selector("#destino-lista li")

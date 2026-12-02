@@ -23,7 +23,8 @@ const pages = {
   pago: await bundle('public/demo/pago.js', { define }),
 };
 const router = await bundle('preview/router.js', { platform: 'browser' });
-const css = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8')
+  .replace(/url\("\/fonts\/([\w-]+\.woff2)"\)/g, (_, f) => `url("data:font/woff2;base64,${fs.readFileSync(path.join(root, 'public/fonts', f)).toString('base64')}")`);
 const logo = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8').match(/<svg class="logo"[\s\S]*?<\/svg>/)[0];
 
 const html = `<!DOCTYPE html>
@@ -31,21 +32,21 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#123c5a">
+<meta name="theme-color" content="#ffffff">
 <title>Reservá tu viaje · vista previa</title>
 <style>
 ${css}
-.preview-bar { background: #1d2a34; color: #fff; font-size: .9rem; padding: .45rem .75rem; display: flex; flex-wrap: wrap; gap: .4rem .75rem; align-items: center; justify-content: center; }
-.preview-bar button { min-height: 2.5rem; padding: .3rem .8rem; font-size: .95rem; border-color: #fff; color: #fff; background: transparent; }
-.preview-bar button[aria-current=page] { background: #fff; color: #1d2a34; }
-.preview-bar span { flex-basis: 100%; text-align: center; opacity: .9; }
+.preview-bar { background: #e9ebee; color: var(--ink-2); font-size: .8125rem; padding: .5rem .75rem; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; justify-content: center; border-bottom: 1px solid var(--line); }
+.preview-bar span { flex-basis: 100%; text-align: center; }
+.preview-bar .seg { display: inline-flex; background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+.preview-bar button { min-height: 2.25rem; padding: .2rem .9rem; font-size: .875rem; border: none; border-radius: 999px; background: transparent; color: var(--ink-2); }
+.preview-bar button[aria-current=page] { background: var(--brand); color: #fff; }
 </style>
 </head>
 <body>
 <div class="preview-bar" role="navigation" aria-label="Vista previa">
   <span>Vista previa: funciona sin servidor con datos de ejemplo; al recargar se reinicia.</span>
-  <button type="button" data-go="pasajero">Pasajero</button>
-  <button type="button" data-go="chofer">Panel del chofer</button>
+  <div class="seg"><button type="button" data-go="pasajero">Pasajero</button><button type="button" data-go="chofer">Panel del chofer</button></div>
 </div>
 <div id="app-root">
   <a class="skip" href="#contenido">Ir al contenido</a>

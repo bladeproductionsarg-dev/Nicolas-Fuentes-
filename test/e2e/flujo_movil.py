@@ -39,7 +39,7 @@ with sync_playwright() as p:
     expect(pg.get_by_role("heading", name="Revisá tu viaje")).to_be_visible()
     # Volver para corregir conserva datos
     pg.get_by_role("button", name="Volver para corregir").tap()
-    expect(pg.get_by_text("✓ San Martín 100, Morón")).to_be_visible()
+    expect(pg.get_by_text("San Martín 100, Morón")).to_be_visible()
     pg.get_by_role("button", name="Seguir", exact=True).tap()
     pay = pg.get_by_role("button", name=re.compile(r"^Pagar \$[\d.]+ y reservar$"))
     expect(pay).to_be_visible()
@@ -111,7 +111,7 @@ with sync_playwright() as p:
     pg3.get_by_label("Día siguiente").tap()
     expect(pg3.get_by_text("Rosa Pérez")).to_be_visible()
     href = pg3.get_by_role("link", name=re.compile("Llamar")).first.get_attribute("href")
-    mhref = pg3.get_by_role("link", name=re.compile("Ver en mapa")).first.get_attribute("href")
+    mhref = pg3.get_by_role("link", name=re.compile("Mapa")).first.get_attribute("href")
     print("tel:", href, "maps:", mhref)
     pg3.screenshot(path=S+"12-chofer-agenda.png", full_page=True)
     pg3.get_by_role("button", name="Mensajes").tap()
