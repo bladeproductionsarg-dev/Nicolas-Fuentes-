@@ -1,0 +1,135 @@
+# Reservas de viajes privados
+
+Aplicación web para que un pasajero (pensada primero para personas mayores con un celular común) reserve un viaje en auto **sin crear una cuenta**: elige día y hora, indica el recorrido, ve el precio final, paga con Mercado Pago y recibe la confirmación. El chofer tiene un **panel privado** con la agenda del día, el próximo pasajero, horarios de trabajo, bloqueos, viajes cargados por teléfono y la tarifa.
+
+Supuesto inicial: **un chofer y un vehículo** (una sola agenda).
+
+## Probarlo en 1 minuto (modo demostración)
+
+Requisitos: Node.js 20.12 o más nuevo.
+
+```bash
+npm install
+npm run dev
+```
+
+Abrí http://localhost:3000. Sin `DATABASE_URL`, `npm run dev` levanta un PostgreSQL embebido con los datos en `./.data/` (persisten entre arranques). Sin credenciales, mapas, pagos y mensajes funcionan en **modo demostración**, identificado con una franja amarilla en todas las pantallas.
+
+### Como pasajero
+
+1. En la portada tocá un día con ✓ y un horario “Libre”, y después **Seguir**.
+2. Escribí direcciones de ejemplo y elegilas de la lista, por ejemplo:
+   - “San Martín 100” → aparecen 4 localidades distintas (Quilmes, Morón, San Isidro, Lomas de Zamora).
+   - “Hospital Italiano”, “Aeroparque”, “Ezeiza”, “Retiro”, “Cabildo”, “La Plata”.
+   - “Mar del Plata” → viaje de ~5 h, sirve para ver “el viaje no entra” y los horarios alternativos.
+   - “Av. Corrientes (sin número)” → muestra el error de dirección sin altura.
+3. **Calcular el precio** → revisá y tocá **Pagar $… y reservar**.
+4. Se abre el **simulador de Mercado Pago** con estas opciones: aprobado, pendiente, rechazado, “aprobado pero el pasajero cierra la página” y “aprobado con notificación repetida”.
+   - Pendiente: la página muestra “Estamos verificando tu pago” y, solo en demo, botones para simular que se acredita o se rechaza.
+   - Rechazado: “Reintentar el pago” abre un nuevo pago sin volver a cargar nada.
+
+Para la demostración en demo, un celular que termina en `0000` simula un **envío fallido** de WhatsApp (para mostrar el reintento desde el panel).
+
+### Como chofer
+
+Entrá a http://localhost:3000/chofer — en demo la contraseña es `demo1234` (se define con `DRIVER_PASSWORD`).
+
+- **Hoy**: próximo pasajero, botones para llamar, abrir el origen en el mapa y WhatsApp.
+- **Agenda**: cualquier fecha.
+- **Cargar viaje**: viajes acordados por teléfono (ocupan disponibilidad).
+- **Horarios y bloqueos**: días/franjas habituales y bloqueos puntuales.
+- **Tarifa y ajustes**: tarifa por km, margen entre viajes, intervalo de horarios, anticipación mínima, tiempo para pagar, nombre del servicio, celular para avisos.
+- **Para revisar**: pagos aprobados con el horario ya ocupado, pagos duplicados o con importe distinto.
+- **Mensajes**: avisos enviados/fallidos con botón **Reintentar envío**.
+
+## Cómo funciona
+
+| Tema | Implementación |
+|---|---|
+| Hora | Todo se calcula en `America/Argentina/Buenos_Aires`. |
+| Precio | En el servidor: `km por calles (1 decimal) × tarifa por km`, redondeado al peso. Se guarda la cotización y la reserva copia km, tarifa y total: si el chofer cambia la tarifa, los viajes ya cotizados o reservados no cambian. |
+| Disponibilidad | El calendario muestra horas de salida posibles. Con el recorrido conocido, se verifica que el viaje completo (`salida → llegada + margen`) entre en el horario de trabajo y no pise otros viajes ni bloqueos. Si no entra, se ofrecen horarios cercanos y se conservan las direcciones. Se vuelve a verificar justo antes de abrir el pago. |
+| Superposición | Restricción de exclusión de PostgreSQL (`EXCLUDE USING gist (occupied WITH &&)` sobre viajes retenidos o confirmados): la **base de datos** impide dos viajes superpuestos aunque dos personas paguen a la vez. |
+| Retención | Al tocar “Pagar” la franja queda retenida (15 min, configurable) y se muestra hasta qué hora. Vencida sin pago, se libera. La preferencia de Mercado Pago vence a la misma hora y se excluyen pagos en efectivo/cajero (tardan días). |
+| Confirmación | Solo desde el servidor: webhook de Mercado Pago con firma `x-signature` validada → se consulta el pago en la API → se verifican estado, importe, moneda ARS y reserva (`external_reference`). Volver del checkout no confirma nada; si el pasajero cierra la página el webhook igual confirma. Si se pierde un webhook, al consultar el estado la app busca el pago en la API. |
+| Pago tardío | Si llega aprobado con la retención vencida, se re-verifica la agenda. Si otra persona ya tomó la franja: la reserva queda “para revisar”, se avisa al chofer y al pasajero (otro horario o devolución). Nunca hay dos confirmaciones incompatibles. |
+| Idempotencia | Pagos únicos por id de proveedor; avisos únicos por reserva + destinatario + tipo. Una notificación repetida no genera ni otra reserva ni otro aviso. |
+| Avisos | Se guardan en la misma transacción que confirma el viaje y se envían después. Si falla el envío, la reserva sigue confirmada y se puede reintentar desde el panel sin duplicar. |
+| Privacidad | El calendario público solo expone hora y estado. La página de cada reserva requiere un token secreto en el enlace. El panel usa cookie firmada `HttpOnly`/`SameSite=Strict` y limita intentos de contraseña. |
+| Medios de pago | `PAYMENT_METHODS` lista los habilitados (hoy solo `mercadopago`); el público solo ve esos. Para sumar otro, se agrega un proveedor en `src/payments/` con la misma interfaz. |
+
+### Estructura
+
+```
+src/
+  server.js          arranque (migraciones, chequeo de configuración)
+  app.js             rutas y seguridad HTTP
+  availability.js    agenda, horarios, ajuste del viaje y sugerencias
+  bookings.js        cotización, retención, pago, confirmación, conflictos
+  payments/          mercadopago.js (real) y demo.js (simulado)
+  maps/              google.js (real) y demo.js (direcciones de ejemplo)
+  messaging/         WhatsApp Cloud API y demo
+  routes/            público, chofer, demo
+  migrations/        esquema SQL
+public/              páginas sin paso de compilación (HTML + JS + CSS)
+test/                pruebas automáticas (PostgreSQL real embebido)
+test/e2e/            recorridos en navegador móvil (Playwright, Python)
+```
+
+## Pruebas
+
+```bash
+npm test
+```
+
+19 pruebas con PostgreSQL real (embebido), entre ellas:
+
+- reserva exitosa completa y que el calendario público no expone datos personales;
+- **dos pasajeros superpuestos al mismo tiempo** (y seis a la vez para el mismo horario): solo uno retiene; inserción directa en la base rechazada por la restricción;
+- **viaje demasiado largo** para el hueco y fuera del horario de trabajo, con alternativas que realmente se pueden reservar;
+- **pago pendiente → rechazado → reintento → aprobado**;
+- **notificación recibida 2 y 3 veces**: una sola reserva, un solo pago registrado, un solo aviso por destinatario; reintento de aviso fallido sin duplicar;
+- retención vencida que libera la franja, pago tardío con franja ocupada (conflicto) y pago tardío con franja libre (confirma);
+- Mercado Pago con API simulada: preferencia por el importe exacto, firma inválida rechazada, importe/moneda distintos, pago de otra reserva, notificación perdida, pago duplicado;
+- cambio de tarifa que no altera viajes cotizados; direcciones imprecisas; panel protegido, viajes telefónicos, bloqueos, horarios y ajustes.
+
+Recorridos en navegador (360 px, táctil, teclado, texto al 225 %), con la app corriendo en modo demo:
+
+```bash
+pip install playwright && playwright install chromium
+BASE_URL=http://localhost:3000 python test/e2e/flujo_movil.py
+BASE_URL=http://localhost:3000 python test/e2e/teclado_y_zoom.py
+```
+
+## Integraciones: qué funciona y qué hay que conectar
+
+| Integración | Sin credenciales | Para conectarla |
+|---|---|---|
+| **Mercado Pago** (Checkout Pro) | Simulador propio que recorre el mismo procesamiento de servidor que el webhook real. | Cuenta de Mercado Pago del cliente → crear aplicación en *Tus integraciones*. Para pruebas: `MP_ACCESS_TOKEN` de prueba (`TEST-…`) y usuarios de prueba. Para producción: Access Token de producción. Configurar el webhook (evento **Pagos**) apuntando a `https://SU-DOMINIO/api/webhooks/mercadopago` y copiar la clave secreta en `MP_WEBHOOK_SECRET`. |
+| **Mapas** (Google Places API (New) + Routes API) | 22 direcciones de ejemplo del AMBA y distancias aproximadas. | Proyecto en Google Cloud con facturación, habilitar *Places API (New)* y *Routes API*, crear clave restringida a esas dos APIs → `GOOGLE_MAPS_API_KEY`. La clave solo se usa desde el servidor. |
+| **WhatsApp** (Cloud API de Meta) | Los mensajes se registran y se ven en el panel → *Mensajes*. | Cuenta de WhatsApp Business verificada, número dedicado, token permanente (`WHATSAPP_TOKEN`), `WHATSAPP_PHONE_NUMBER_ID` y las 4 plantillas de abajo aprobadas por Meta. **Pendiente de confirmar con el cliente** que este sea el canal. |
+
+### Plantillas de WhatsApp a aprobar (categoría “Utilidad”, idioma es_AR)
+
+- `viaje_confirmado_pasajero`: «¡Tu viaje está reservado! Código: {{1}}. Fecha: {{2}}. Salida: {{3}} h. Desde: {{4}}. Hasta: {{5}}. Total: {{6}}.»
+- `viaje_confirmado_chofer`: «Nuevo viaje confirmado. Código: {{1}}. Fecha: {{2}}. Salida: {{3}} h. Desde: {{4}}. Hasta: {{5}}. Total: {{6}}. Pasajero: {{7}}. Celular: +{{8}}.»
+- `pago_horario_ocupado_pasajero`: «Recibimos tu pago de {{4}} (código {{1}}), pero el horario del {{2}} a las {{3}} h ya fue tomado. Nos vamos a comunicar para ofrecerte otro horario o devolverte el dinero.»
+- `pago_horario_ocupado_chofer`: «Pago aprobado con horario ocupado. Código: {{1}}. Fecha: {{2}} {{3}} h. Importe: {{4}}. Pasajero: {{5}} (+{{6}}). Coordiná otro horario o la devolución.»
+
+## Despliegue
+
+`render.yaml` define la app y la base en [Render](https://render.com) (Nuevo → *Blueprint* → este repositorio). Cada pull request genera una **vista previa** en modo demo con su propia base, ideal para abrir desde el celular. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
+
+Funciona en cualquier servicio con Node 20+ y PostgreSQL 13+ (Railway, Fly.io, un VPS…): `npm ci --omit=dev && npm start`. Las migraciones se aplican solas al arrancar.
+
+## Datos que faltan para producción
+
+1. **Nombre comercial**, teléfono de contacto y, si hay, logo/colores (hoy “Viajes Privados”, editable en el panel).
+2. **Tarifa por km**, margen entre viajes, días y horarios de trabajo, anticipación mínima (hoy: $1.000/km, 15 min, lunes a sábado 8–20 h, 60 min).
+3. **Mercado Pago**: cuenta del cliente, Access Token de producción y clave secreta del webhook.
+4. **Google Maps**: proyecto con facturación y clave.
+5. **WhatsApp**: confirmar el canal; cuenta Business verificada, número, token y plantillas aprobadas. Celular del chofer para los avisos.
+6. **Dominio** y hosting (por ejemplo Render: plan web + PostgreSQL).
+7. **Contraseña** del panel del chofer.
+8. Política de **cancelación y devolución** (la app registra los conflictos; la devolución se hace hoy desde Mercado Pago).
+9. Textos legales (términos y privacidad) si el cliente los requiere.

@@ -1,0 +1,559 @@
+// Página del pasajero: elegir día y hora → recorrido → revisar y pagar → estado de la reserva.
+import { api, h, $, fill, money, kmLabel, durationLabel, longDate, monthName, addressField, demoBanner } from './ui.js';
+
+const KEY = 'reserva-v1';
+const main = $('#contenido');
+let config = null;
+let state = load();
+let pollTimer = null;
+
+function load() {
+  try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; }
+}
+function save() {
+  try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* sin almacenamiento */ }
+}
+
+// ───────────── navegación ─────────────
+function go(step, { push = true } = {}) {
+  clearTimeout(pollTimer);
+  state.step = step;
+  save();
+  if (push) history.pushState({ step }, '', step === 'dia' ? '/' : `/?paso=${step}`);
+  render();
+}
+window.addEventListener('popstate', (e) => {
+  if (location.pathname.startsWith('/reserva/')) return renderStatus();
+  go(e.state?.step || new URLSearchParams(location.search).get('paso') || 'dia', { push: false });
+});
+
+function render() {
+  clearTimeout(pollTimer);
+  if (state.step === 'recorrido' && state.date && state.time) return renderRoute();
+  if (state.step === 'revisar' && state.quote && state.fit?.ok) return renderReview();
+  return renderDay();
+}
+
+function show(...nodes) {
+  fill(main, ...nodes);
+  const heading = main.querySelector('[data-focus]') || main.querySelector('h1, h2');
+  if (heading) {
+    heading.setAttribute('tabindex', '-1');
+    heading.focus({ preventScroll: true });
+  }
+  window.scrollTo(0, 0);
+}
+
+function stepLabel(n) {
+  return h('p', { class: 'steps' }, `Paso ${n} de 3`);
+}
+
+function whenChip(onChange) {
+  return h('div', { class: 'chip' },
+    h('span', {}, `${longDate(state.date)} · ${state.time} h`),
+    h('button', { type: 'button', class: 'btn-link', onclick: onChange }, 'Cambiar día u hora'));
+}
+
+// ───────────── Paso 1: día y hora ─────────────
+async function renderDay() {
+  const today = config.today;
+  if (!state.month) state.month = today.slice(0, 7);
+  if (state.date && state.date < today) { state.date = null; state.time = null; }
+
+  const calBox = h('div', { class: 'card', id: 'calendario' }, h('p', {}, 'Cargando calendario…'));
+  const slotsBox = h('section', { 'aria-live': 'polite', id: 'horarios' });
+  const next = h('div', { class: 'actions', id: 'seguir' });
+  const live = h('p', { class: 'visually-hidden', 'aria-live': 'polite' });
+
+  show(
+    h('h1', {}, 'Reservá tu viaje'),
+    h('h2', { 'data-focus': true }, '¿Qué día querés viajar?'),
+    h('p', {}, 'Elegí el día en el calendario y después el horario de salida.'),
+    calBox, slotsBox, next, live,
+  );
+
+  async function drawCalendar() {
+    const [y, m] = state.month.split('-').map(Number);
+    let cal;
+    try {
+      cal = await api(`/api/calendar?month=${state.month}`);
+    } catch (e) {
+      calBox.replaceChildren(errorNotice(e.message, drawCalendar));
+      return;
+    }
+    const minMonth = today.slice(0, 7);
+    const maxMonth = cal.lastDate.slice(0, 7);
+    const shift = (delta) => {
+      const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+      state.month = d.toISOString().slice(0, 7);
+      save();
+      drawCalendar().then(() => calBox.querySelector(delta < 0 ? '.cal-prev' : '.cal-next')?.focus());
+    };
+    const dows = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
+    const dowNames = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+    const offset = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
+    const cells = [];
+    for (let i = 0; i < offset; i++) cells.push(h('div', { 'aria-hidden': 'true' }));
+    for (const d of cal.days) {
+      const n = Number(d.date.slice(8));
+      const selected = d.date === state.date;
+      const word = { available: 'hay horarios libres', full: 'completo, sin horarios libres', closed: 'sin servicio', past: 'ya pasó' }[d.status];
+      const mark = selected ? '● elegido' : d.status === 'available' ? '✓ libre' : d.status === 'full' ? '✕ lleno' : '';
+      const clickable = d.status === 'available' || (d.status === 'full' && d.date >= today);
+      cells.push(h('button', {
+        type: 'button',
+        class: `day ${d.status}${selected ? ' selected' : ''}${d.date === today ? ' today' : ''}`,
+        'aria-label': `${longDate(d.date)}: ${selected ? 'elegido, ' : ''}${word}`,
+        'aria-pressed': selected ? 'true' : 'false',
+        disabled: !clickable,
+        onclick: () => pickDay(d.date),
+      }, h('span', { 'aria-hidden': 'true' }, n), mark ? h('span', { class: 'mark', 'aria-hidden': 'true' }, mark.split(' ')[0]) : null));
+    }
+    calBox.replaceChildren(
+      h('div', { class: 'cal-head' },
+        h('button', { type: 'button', class: 'cal-nav cal-prev', 'aria-label': 'Ver el mes anterior', disabled: state.month <= minMonth, onclick: () => shift(-1) }, '‹'),
+        h('h3', { 'aria-live': 'polite' }, monthName(y, m)),
+        h('button', { type: 'button', class: 'cal-nav cal-next', 'aria-label': 'Ver el mes siguiente', disabled: state.month >= maxMonth, onclick: () => shift(1) }, '›')),
+      h('div', { class: 'cal-grid', role: 'group', 'aria-label': `Días de ${monthName(y, m)}` },
+        dows.map((d, i) => h('div', { class: 'cal-dow', 'aria-hidden': 'true', title: dowNames[i] }, d)),
+        cells),
+      h('ul', { class: 'legend' },
+        h('li', {}, h('span', { class: 'swatch available', 'aria-hidden': 'true' }, '✓'), 'Hay horarios libres'),
+        h('li', {}, h('span', { class: 'swatch full', 'aria-hidden': 'true' }, '✕'), 'Completo'),
+        h('li', {}, h('span', { class: 'swatch selected', 'aria-hidden': 'true' }, '●'), 'Día elegido')),
+    );
+  }
+
+  async function pickDay(date) {
+    if (state.date !== date) state.time = null;
+    state.date = date;
+    save();
+    await drawCalendar();
+    calBox.querySelector('.day.selected')?.focus();
+    await drawSlots(true);
+  }
+
+  async function drawSlots(scroll) {
+    next.replaceChildren();
+    if (!state.date) { slotsBox.replaceChildren(); return; }
+    slotsBox.replaceChildren(h('p', {}, 'Buscando horarios…'));
+    let data;
+    try {
+      data = await api(`/api/slots?date=${state.date}`);
+    } catch (e) {
+      slotsBox.replaceChildren(errorNotice(e.message, () => drawSlots(false)));
+      return;
+    }
+    const visible = data.slots.filter((s) => s.status !== 'closed');
+    const free = visible.filter((s) => s.status === 'free');
+    if (state.time && !free.some((s) => s.time === state.time)) state.time = null;
+    const labels = { free: 'Libre', busy: 'Ocupado', past: 'Ya pasó', blocked: 'No disponible' };
+    slotsBox.replaceChildren(
+      h('h3', {}, `Horarios del ${longDate(state.date).toLowerCase()}`),
+      free.length
+        ? h('p', {}, 'Elegí la hora en que te buscamos.')
+        : h('div', { class: 'notice warn' }, h('strong', {}, 'Este día no tiene horarios libres.'), 'Elegí otro día en el calendario.'),
+      h('div', { class: 'slots', role: 'group', 'aria-label': 'Horarios de salida' },
+        visible.map((s) => {
+          const sel = s.time === state.time;
+          const isFree = s.status === 'free';
+          return h('button', {
+            type: 'button',
+            class: `slot ${isFree ? 'free' : 'unavailable'}${sel ? ' selected' : ''}`,
+            disabled: !isFree,
+            'aria-pressed': sel ? 'true' : 'false',
+            'aria-label': `${s.time}: ${sel ? 'elegido' : labels[s.status]}`,
+            onclick: () => {
+              state.time = s.time;
+              save();
+              drawSlots(false).then(() => {
+                slotsBox.querySelector('.slot.selected')?.focus();
+                live.textContent = `Elegiste las ${s.time}. Tocá Seguir.`;
+                $('#seguir button')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              });
+            },
+          }, h('span', {}, s.time), h('span', { class: 'st' }, `· ${sel ? 'Elegido' : labels[s.status]}`));
+        })),
+    );
+    if (state.time) {
+      next.replaceChildren(h('button', { type: 'button', class: 'btn-primary', onclick: () => go('recorrido') }, `Seguir con las ${state.time} h`));
+    }
+    if (scroll) slotsBox.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  await drawCalendar();
+  if (state.date) await drawSlots(false);
+}
+
+// ───────────── Paso 2: recorrido ─────────────
+function renderRoute({ autoCalc = false } = {}) {
+  const result = h('section', { 'aria-live': 'polite', id: 'resultado' });
+  const actions = h('div', { class: 'actions' });
+
+  const origin = addressField({
+    id: 'origen', label: '¿Dónde te buscamos?', value: state.origin,
+    onPick: (p) => { state.origin = p; clearQuote(); },
+  });
+  const dest = addressField({
+    id: 'destino', label: '¿A dónde vas?', value: state.dest,
+    onPick: (p) => { state.dest = p; clearQuote(); },
+  });
+
+  function clearQuote() {
+    state.quote = null;
+    state.fit = null;
+    save();
+    result.replaceChildren();
+    drawActions();
+  }
+
+  function drawActions() {
+    const btns = [];
+    if (state.quote && state.fit?.ok) {
+      btns.push(h('button', { type: 'button', class: 'btn-primary', onclick: () => go('revisar') }, 'Seguir'));
+    } else if (!state.quote) {
+      btns.push(h('button', { type: 'button', class: 'btn-primary', id: 'calcular', onclick: calc }, 'Calcular el precio'));
+    }
+    btns.push(h('button', { type: 'button', class: 'btn-link', onclick: () => go('dia') }, 'Volver para corregir el día u horario'));
+    actions.replaceChildren(...btns);
+  }
+
+  async function calc() {
+    let bad = false;
+    if (!state.origin) { origin.setError('Escribí la dirección y elegila de la lista de sugerencias.'); bad = true; }
+    if (!state.dest) { dest.setError('Escribí la dirección y elegila de la lista de sugerencias.'); bad = true; }
+    if (bad) { (state.origin ? dest : origin).focus(); return; }
+    const btn = $('#calcular');
+    if (btn) { btn.disabled = true; btn.textContent = 'Calculando…'; }
+    result.replaceChildren(h('p', {}, 'Calculando el recorrido…'));
+    try {
+      const data = await api('/api/quote', {
+        method: 'POST',
+        body: { originId: state.origin.id, destinationId: state.dest.id, sessionToken: state.origin.session, date: state.date, time: state.time },
+      });
+      state.quote = data.quote;
+      state.fit = data.fit;
+      save();
+      drawResult();
+    } catch (e) {
+      result.replaceChildren();
+      if (e.field === 'origin') { origin.setError(e.message); origin.focus(); }
+      else if (e.field === 'destination') { dest.setError(e.message); dest.focus(); }
+      else result.replaceChildren(errorNotice(e.message));
+    }
+    drawActions();
+  }
+
+  function drawResult() {
+    const q = state.quote;
+    const f = state.fit;
+    const nodes = [
+      h('div', { class: 'card' },
+        h('h3', {}, 'Tu viaje'),
+        h('dl', { class: 'summary' },
+          row('Distancia por calles', kmLabel(q.distanceKm)),
+          row('Duración estimada en auto', durationLabel(q.durationMin)),
+          f.ok ? row('Llegada estimada', `${f.arrival} h`) : null,
+          row('Precio', `${money(q.total)} (${money(q.ratePerKm)} por km)`, 'total'))),
+    ];
+    if (!f.ok) {
+      nodes.push(h('div', { class: 'notice warn', role: 'alert' },
+        h('strong', {}, `El viaje no entra a las ${state.time} h.`),
+        f.message,
+        ' Tus direcciones quedan guardadas.'));
+      if (f.suggestions?.length) {
+        nodes.push(h('h3', {}, 'Estos horarios sí sirven para este viaje:'),
+          h('div', { class: 'actions' }, f.suggestions.map((s) => h('button', {
+            type: 'button', class: 'btn-block',
+            onclick: () => { state.date = s.date; state.time = s.time; state.quote = null; state.fit = null; save(); renderRoute({ autoCalc: true }); },
+          }, s.label))));
+      } else {
+        nodes.push(h('p', {}, 'No encontramos horarios cercanos para un viaje de esta duración. Probá con otro día.'));
+      }
+      nodes.push(h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));
+    }
+    result.replaceChildren(...nodes);
+    if (f.ok) result.querySelector('.card')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  show(
+    stepLabel(2),
+    h('h2', { 'data-focus': true }, 'Indicá el recorrido'),
+    whenChip(() => go('dia')),
+    h('div', { class: 'card' }, origin.el, dest.el),
+    result,
+    actions,
+  );
+  if (state.quote && state.fit) drawResult();
+  drawActions();
+  if (autoCalc) calc();
+}
+
+// ───────────── Paso 3: revisar y pagar ─────────────
+function renderReview() {
+  const q = state.quote;
+  const errors = h('div', { 'aria-live': 'assertive' });
+  const nameErr = h('p', { class: 'field-error', id: 'nombre-error', hidden: true });
+  const phoneErr = h('p', { class: 'field-error', id: 'cel-error', hidden: true });
+  const name = h('input', { type: 'text', id: 'nombre', autocomplete: 'name', value: state.name || '', 'aria-describedby': 'nombre-error', oninput: (e) => { state.name = e.target.value; save(); } });
+  const phone = h('input', { type: 'tel', id: 'cel', autocomplete: 'tel-national', inputmode: 'tel', value: state.phone || '', 'aria-describedby': 'cel-hint cel-error', oninput: (e) => { state.phone = e.target.value; save(); } });
+  const methods = config.paymentMethods;
+  const payBtn = h('button', { type: 'submit', class: 'btn-primary' }, `Pagar ${money(q.total)} y reservar`);
+
+  const setErr = (input, box, msg) => {
+    box.hidden = !msg;
+    box.textContent = msg || '';
+    input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  };
+
+  async function submit(e) {
+    e.preventDefault();
+    setErr(name, nameErr, null);
+    setErr(phone, phoneErr, null);
+    errors.replaceChildren();
+    if ((state.name || '').trim().length < 2) { setErr(name, nameErr, 'Escribí tu nombre.'); name.focus(); return; }
+    if ((state.phone || '').replace(/\D/g, '').length < 10) { setErr(phone, phoneErr, 'Escribí el celular con código de área. Por ejemplo: 11 2345 6789.'); phone.focus(); return; }
+    payBtn.disabled = true;
+    payBtn.textContent = 'Guardando tu horario…';
+    try {
+      const data = await api('/api/bookings', {
+        method: 'POST',
+        body: { quoteId: q.id, date: state.date, time: state.time, name: state.name, phone: state.phone, replace: state.booking || undefined },
+      });
+      state.booking = { code: data.code, token: data.token };
+      save();
+      payBtn.textContent = 'Abriendo el pago…';
+      location.href = data.checkoutUrl;
+    } catch (err) {
+      payBtn.disabled = false;
+      payBtn.textContent = `Pagar ${money(q.total)} y reservar`;
+      if (err.field === 'name') { setErr(name, nameErr, err.message); name.focus(); return; }
+      if (err.field === 'phone') { setErr(phone, phoneErr, err.message); phone.focus(); return; }
+      if (err.code === 'quote_expired' || err.code === 'quote_missing') {
+        state.quote = null; state.fit = null; save();
+        go('recorrido');
+        renderRoute({ autoCalc: true });
+        return;
+      }
+      if (err.code === 'not_available') {
+        errors.replaceChildren(unavailableNotice(err));
+        errors.querySelector('strong')?.scrollIntoView({ block: 'center' });
+        return;
+      }
+      errors.replaceChildren(errorNotice(err.message));
+    }
+  }
+
+  show(
+    stepLabel(3),
+    h('h2', { 'data-focus': true }, 'Revisá tu viaje'),
+    h('div', { class: 'card' },
+      h('dl', { class: 'summary' },
+        row('Fecha', longDate(state.date), null, () => go('dia')),
+        row('Hora de salida', `${state.time} h`, null, () => go('dia')),
+        row('Te buscamos en', q.origin, null, () => go('recorrido')),
+        row('Vas a', q.destination, null, () => go('recorrido')),
+        row('Distancia', kmLabel(q.distanceKm)),
+        row('Tarifa', `${money(q.ratePerKm)} por km`),
+        row('Total final', money(q.total), 'total'))),
+    h('form', { class: 'card', onsubmit: submit, novalidate: true },
+      h('h3', {}, 'Tus datos de contacto'),
+      h('label', { for: 'nombre' }, 'Nombre y apellido'), name, nameErr,
+      h('label', { for: 'cel' }, 'Celular'),
+      h('p', { class: 'hint', id: 'cel-hint' }, 'Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789. Te avisamos por WhatsApp.'),
+      phone, phoneErr,
+      h('h3', { style: null }, 'Pago'),
+      h('p', {}, methods.length === 1 ? `Pagás con ${methods[0].label}.` : 'Medios de pago disponibles:'),
+      methods.length > 1 ? h('ul', {}, methods.map((m) => h('li', {}, m.label))) : null,
+      h('div', { class: 'notice info' }, `Al tocar el botón guardamos tu horario durante ${config.holdMin} minutos mientras pagás. La reserva queda confirmada cuando se acredita el pago.`),
+      errors,
+      h('div', { class: 'actions' },
+        payBtn,
+        h('button', { type: 'button', class: 'btn-link', onclick: () => go('recorrido') }, 'Volver para corregir'))),
+  );
+}
+
+function row(label, value, cls, onChange) {
+  return h('div', { class: `row${cls ? ` ${cls}` : ''}` },
+    h('dt', {}, label),
+    h('dd', {}, value),
+    onChange ? h('button', { type: 'button', class: 'btn-link', onclick: onChange, 'aria-label': `Cambiar ${label.toLowerCase()}` }, 'Cambiar') : null);
+}
+
+function errorNotice(message, retry) {
+  return h('div', { class: 'notice err', role: 'alert' },
+    h('strong', {}, 'No pudimos completar este paso.'),
+    h('p', {}, message),
+    retry ? h('button', { type: 'button', onclick: retry }, 'Probar de nuevo') : null);
+}
+
+function unavailableNotice(err) {
+  return h('div', { class: 'notice warn', role: 'alert' },
+    h('strong', {}, 'Ese horario ya no está disponible.'),
+    h('p', {}, `${err.message} Tus datos quedan guardados.`),
+    err.suggestions?.length ? h('p', {}, 'Podés elegir uno de estos horarios:') : h('p', {}, 'Elegí otro día u horario.'),
+    h('div', { class: 'actions' },
+      (err.suggestions || []).map((s) => h('button', {
+        type: 'button', class: 'btn-block',
+        onclick: () => {
+          state.date = s.date; state.time = s.time; state.quote = null; state.fit = null; save();
+          history.pushState({ step: 'recorrido' }, '', '/?paso=recorrido');
+          state.step = 'recorrido';
+          renderRoute({ autoCalc: true });
+        },
+      }, s.label)),
+      h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));
+}
+
+// ───────────── Estado de la reserva ─────────────
+async function renderStatus() {
+  clearTimeout(pollTimer);
+  const code = decodeURIComponent(location.pathname.split('/')[2] || '');
+  const params = new URLSearchParams(location.search);
+  const token = params.get('t');
+  const returned = params.has('volvio') || params.has('payment_id') || params.has('collection_status') || params.has('status');
+  let b;
+  try {
+    b = await api(`/api/bookings/${encodeURIComponent(code)}?t=${encodeURIComponent(token || '')}`);
+  } catch (e) {
+    show(h('h1', {}, 'No encontramos la reserva'), h('p', {}, e.message), h('a', { class: 'btn btn-primary', href: '/' }, 'Reservar un viaje'));
+    return;
+  }
+  const sameAsState = state.booking?.code === b.code;
+  const details = h('div', { class: 'card' },
+    h('dl', { class: 'summary' },
+      row('Código de reserva', b.code),
+      row('Fecha', b.dateLabel),
+      row('Hora de salida', `${b.time} h`),
+      row('Te buscamos en', b.origin),
+      row('Vas a', b.destination),
+      b.distanceKm !== null ? row('Distancia', kmLabel(b.distanceKm)) : null,
+      b.rateLabel ? row('Tarifa', `${b.rateLabel} por km`) : null,
+      row('Total', b.totalLabel, 'total')));
+  const contact = b.businessPhone ? h('p', {}, 'Consultas: ', h('a', { href: `tel:${b.businessPhone.replace(/[^\d+]/g, '')}` }, b.businessPhone)) : null;
+  let keepPolling = false;
+  let head;
+
+  const retryBtn = (label) => h('button', { type: 'button', class: 'btn-primary', onclick: (e) => retry(e.currentTarget, b, token) }, label);
+  const changeBtn = sameAsState ? h('button', { type: 'button', class: 'btn-block', onclick: () => { history.pushState({}, '', '/'); go('dia'); } }, 'Elegir otro día u horario') : h('a', { class: 'btn btn-block', href: '/' }, 'Hacer una reserva nueva');
+
+  if (b.status === 'confirmed') {
+    head = h('div', { class: 'card big-status' },
+      h('span', { class: 'icon', 'aria-hidden': 'true' }, '✅'),
+      h('h1', { 'data-focus': true }, 'Tu viaje está reservado'),
+      h('p', {}, 'Tu código de reserva es'),
+      h('p', {}, h('span', { class: 'code' }, b.code)),
+      h('p', {}, 'Te mandamos los datos por WhatsApp. Guardá este código.'));
+    if (sameAsState) { state = { month: state.month }; save(); }
+  } else if (b.status === 'conflict') {
+    head = h('div', { class: 'notice warn' },
+      h('strong', { 'data-focus': true }, 'Recibimos tu pago, pero ese horario ya no está disponible'),
+      h('p', {}, 'Otra persona reservó el mismo horario mientras se acreditaba tu pago. No hace falta que hagas nada: el chofer se va a comunicar con vos para ofrecerte otro horario o devolverte el dinero.'),
+      h('p', {}, 'Tu código es ', h('strong', {}, b.code), '.'), contact);
+  } else if (b.paymentStatus === 'pending' || (b.status === 'hold' && returned && b.paymentStatus === 'none')) {
+    keepPolling = true;
+    head = h('div', { class: 'card big-status' },
+      h('div', { class: 'spinner', 'aria-hidden': 'true' }),
+      h('h1', { 'data-focus': true }, 'Estamos verificando tu pago'),
+      h('p', {}, 'Puede tardar unos minutos. No hace falta que pagues de nuevo.'),
+      h('p', {}, 'Podés cerrar esta página: cuando se acredite te avisamos por WhatsApp.'),
+      b.holdExpiresLabel ? h('p', {}, h('strong', {}, `Tu horario está guardado hasta las ${b.holdExpiresLabel} h.`)) : null);
+  } else if (b.status === 'hold' && b.paymentStatus === 'rejected') {
+    head = h('div', {},
+      h('div', { class: 'notice err' },
+        h('strong', { 'data-focus': true }, 'El pago no se pudo completar'),
+        h('p', {}, 'No se cobró nada. Podés intentarlo de nuevo con la misma tarjeta o con otra: los datos del viaje ya están cargados.'),
+        h('p', {}, h('strong', {}, `Tu horario sigue guardado hasta las ${b.holdExpiresLabel} h.`))),
+      h('div', { class: 'actions' }, retryBtn(`Reintentar el pago de ${b.totalLabel}`), changeBtn));
+  } else if (b.status === 'hold') {
+    keepPolling = true;
+    head = h('div', {},
+      h('div', { class: 'notice info' },
+        h('strong', { 'data-focus': true }, `Tu horario está guardado hasta las ${b.holdExpiresLabel} h`),
+        h('p', {}, 'Falta completar el pago para confirmar el viaje.')),
+      h('div', { class: 'actions' }, h('a', { class: 'btn btn-primary', href: b.checkoutUrl }, `Pagar ${b.totalLabel} y reservar`), changeBtn));
+  } else if (b.status === 'expired') {
+    head = h('div', {},
+      h('div', { class: 'notice warn' },
+        h('strong', { 'data-focus': true }, 'Se terminó el tiempo para pagar'),
+        h('p', {}, b.paymentStatus === 'rejected' ? 'El pago no se completó y el horario se liberó. No se cobró nada.' : 'El horario se liberó porque el pago no se completó a tiempo. No se cobró nada.'),
+        h('p', {}, 'Podés intentarlo otra vez: si el horario sigue libre, lo volvemos a guardar con los mismos datos.')),
+      h('div', { class: 'actions' }, retryBtn('Volver a intentar el pago'), changeBtn));
+  } else {
+    head = h('div', { class: 'notice warn' }, h('strong', { 'data-focus': true }, 'Esta reserva fue cancelada'), contact);
+  }
+
+  const resultBox = h('div', { 'aria-live': 'polite', id: 'reintento' });
+  show(head, resultBox, details, b.status === 'confirmed' ? h('div', { class: 'actions' }, h('a', { class: 'btn btn-block', href: '/' }, 'Reservar otro viaje'), contact) : null,
+    demoTools(b, token));
+
+  if (keepPolling) pollTimer = setTimeout(() => refreshStatus(b), 4000);
+}
+
+async function refreshStatus(prev) {
+  // Solo vuelve a dibujar si algo cambió, para no mover el foco de quien está leyendo.
+  const params = new URLSearchParams(location.search);
+  try {
+    const b = await api(`${location.pathname.replace('/reserva/', '/api/bookings/')}?t=${encodeURIComponent(params.get('t') || '')}`);
+    if (b.status !== prev.status || b.paymentStatus !== prev.paymentStatus) return renderStatus();
+  } catch { /* se reintenta */ }
+  pollTimer = setTimeout(() => refreshStatus(prev), 4000);
+}
+
+async function retry(btn, b, token) {
+  btn.disabled = true;
+  btn.textContent = 'Preparando el pago…';
+  const box = $('#reintento');
+  try {
+    const data = await api(`/api/bookings/${encodeURIComponent(b.code)}/retry`, { method: 'POST', body: { t: token } });
+    location.href = data.checkoutUrl;
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = 'Volver a intentar el pago';
+    box.replaceChildren(err.code === 'not_available' ? unavailableNotice(err) : errorNotice(err.message));
+    box.scrollIntoView({ block: 'start' });
+  }
+}
+
+function demoTools(b, token) {
+  if (!config.demo?.payments || b.paymentStatus !== 'pending') return null;
+  const act = async (outcome) => {
+    await api(`/api/demo/bookings/${b.code}/settle`, { method: 'POST', body: { t: token, outcome } }).catch((e) => alertBox(e.message));
+    renderStatus();
+  };
+  return h('div', { class: 'demo-tools' },
+    h('h3', {}, 'Herramientas de demostración (no aparecen en producción)'),
+    h('p', {}, 'Simulá lo que informaría Mercado Pago más tarde sobre este pago pendiente:'),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', onclick: () => act('approve') }, 'Se acreditó el pago'),
+      h('button', { type: 'button', onclick: () => act('reject') }, 'El pago fue rechazado')));
+}
+
+function alertBox(msg) {
+  main.prepend(errorNotice(msg));
+}
+
+// ───────────── inicio ─────────────
+async function start() {
+  try {
+    config = await api('/api/config');
+  } catch (e) {
+    main.replaceChildren(errorNotice(e.message, () => location.reload()));
+    return;
+  }
+  document.title = `Reservá tu viaje · ${config.businessName}`;
+  $('#business-name').textContent = config.businessName;
+  const banner = demoBanner(config.demo);
+  if (banner) $('#banner').replaceChildren(banner);
+  $('#footer').replaceChildren(
+    h('p', {}, config.businessName, config.businessPhone ? ' · ' : '', config.businessPhone ? h('a', { href: `tel:${config.businessPhone.replace(/[^\d+]/g, '')}` }, config.businessPhone) : ''),
+    h('p', {}, h('a', { href: '/chofer' }, 'Acceso del chofer')));
+
+  if (location.pathname.startsWith('/reserva/')) return renderStatus();
+  const paso = new URLSearchParams(location.search).get('paso');
+  state.step = paso || state.step || 'dia';
+  history.replaceState({ step: state.step }, '', state.step === 'dia' ? '/' : `/?paso=${state.step}`);
+  render();
+}
+
+start();

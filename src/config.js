@@ -1,0 +1,73 @@
+// Configuración leída de variables de entorno.
+// Cada integración funciona en modo real si tiene credenciales, o en modo demostración si no.
+// Con APP_ENV=production no se permite ningún modo demostración.
+
+function env(name, fallback = '') {
+  const v = process.env[name];
+  return v === undefined || v === '' ? fallback : v;
+}
+
+export function loadConfig(overrides = {}) {
+  const appEnv = env('APP_ENV', 'demo');
+  const cfg = {
+    appEnv,
+    port: Number(env('PORT', '3000')),
+    databaseUrl: env('DATABASE_URL'),
+    publicUrl: env('PUBLIC_URL', env('RENDER_EXTERNAL_URL', `http://localhost:${env('PORT', '3000')}`)).replace(/\/$/, ''),
+    sessionSecret: env('SESSION_SECRET', appEnv === 'production' ? '' : 'solo-para-demo-no-usar-en-produccion'),
+    driverPassword: env('DRIVER_PASSWORD', appEnv === 'production' ? '' : 'demo1234'),
+    businessName: env('BUSINESS_NAME'),
+    paymentMethods: env('PAYMENT_METHODS', 'mercadopago').split(',').map((s) => s.trim()).filter(Boolean),
+
+    maps: {
+      provider: env('MAPS_PROVIDER', env('GOOGLE_MAPS_API_KEY') ? 'google' : 'demo'),
+      googleApiKey: env('GOOGLE_MAPS_API_KEY'),
+    },
+    mercadopago: {
+      provider: env('PAYMENTS_PROVIDER', env('MP_ACCESS_TOKEN') ? 'mercadopago' : 'demo'),
+      accessToken: env('MP_ACCESS_TOKEN'),
+      webhookSecret: env('MP_WEBHOOK_SECRET'),
+      useSandbox: env('MP_USE_SANDBOX', 'false') === 'true',
+      binaryMode: env('MP_BINARY_MODE', 'false') === 'true',
+      statementDescriptor: env('MP_STATEMENT_DESCRIPTOR'),
+    },
+    messaging: {
+      provider: env('MESSAGING_PROVIDER', env('WHATSAPP_TOKEN') && env('WHATSAPP_PHONE_NUMBER_ID') ? 'whatsapp' : 'demo'),
+      whatsappToken: env('WHATSAPP_TOKEN'),
+      whatsappPhoneNumberId: env('WHATSAPP_PHONE_NUMBER_ID'),
+      whatsappApiVersion: env('WHATSAPP_API_VERSION', 'v21.0'),
+      templateLang: env('WHATSAPP_TEMPLATE_LANG', 'es_AR'),
+      templates: {
+        'passenger:confirmed': env('WHATSAPP_TEMPLATE_PASSENGER_CONFIRMED', 'viaje_confirmado_pasajero'),
+        'driver:confirmed': env('WHATSAPP_TEMPLATE_DRIVER_CONFIRMED', 'viaje_confirmado_chofer'),
+        'passenger:conflict': env('WHATSAPP_TEMPLATE_PASSENGER_CONFLICT', 'pago_horario_ocupado_pasajero'),
+        'driver:conflict': env('WHATSAPP_TEMPLATE_DRIVER_CONFLICT', 'pago_horario_ocupado_chofer'),
+      },
+    },
+    driverPhone: env('DRIVER_PHONE'),
+    ...overrides,
+  };
+
+  cfg.demo = {
+    maps: cfg.maps.provider === 'demo',
+    payments: cfg.mercadopago.provider === 'demo',
+    messaging: cfg.messaging.provider === 'demo',
+  };
+  cfg.demo.any = cfg.demo.maps || cfg.demo.payments || cfg.demo.messaging;
+  return cfg;
+}
+
+export function validateConfig(cfg) {
+  const problems = [];
+  if (!cfg.databaseUrl) problems.push('DATABASE_URL');
+  if (cfg.appEnv === 'production') {
+    if (!cfg.sessionSecret || cfg.sessionSecret.length < 32) problems.push('SESSION_SECRET (32+ caracteres)');
+    if (!cfg.driverPassword || cfg.driverPassword.length < 10) problems.push('DRIVER_PASSWORD (10+ caracteres)');
+    if (!/^https:\/\//.test(cfg.publicUrl)) problems.push('PUBLIC_URL (https://…)');
+    if (cfg.demo.maps) problems.push('GOOGLE_MAPS_API_KEY');
+    if (cfg.demo.payments) problems.push('MP_ACCESS_TOKEN');
+    if (cfg.mercadopago.provider === 'mercadopago' && !cfg.mercadopago.webhookSecret) problems.push('MP_WEBHOOK_SECRET');
+    if (cfg.demo.messaging) problems.push('WHATSAPP_TOKEN y WHATSAPP_PHONE_NUMBER_ID');
+  }
+  return problems;
+}

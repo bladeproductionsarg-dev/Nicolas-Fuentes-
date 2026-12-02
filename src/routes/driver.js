@@ -1,0 +1,274 @@
+// API privada del panel del chofer.
+import express from 'express';
+import { tx } from '../db.js';
+import { getSettings, getWeeklyHours, updateSettings } from '../settings.js';
+import {
+  AppError, agendaForDate, createDriverTrip, cancelBooking, createQuote, quoteView, driverBookingView, formatPhone, normalizeArPhone,
+} from '../bookings.js';
+import { retryNotification } from '../messaging/index.js';
+import { expireHolds } from '../availability.js';
+import {
+  now, localParts, localToDate, addDays, addMinutes, isValidDate, isValidTime, formatTime, formatLongDate, timeToMinutes,
+} from '../time.js';
+
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+export function driverRoutes(deps, auth) {
+  const { db, cfg, messenger } = deps;
+  const r = express.Router();
+
+  r.post('/api/chofer/login', wrap(async (req, res) => {
+    const result = auth.checkPassword(req, String(req.body?.password || ''));
+    if (result.locked) throw new AppError(429, 'locked', 'Demasiados intentos. Esperá 15 minutos.');
+    if (!result.ok) throw new AppError(401, 'bad_password', 'La contraseña no es correcta.');
+    auth.issue(res);
+    res.json({ ok: true });
+  }));
+
+  r.post('/api/chofer/logout', (req, res) => {
+    auth.clear(res);
+    res.json({ ok: true });
+  });
+
+  r.get('/api/chofer/me', (req, res) => res.json({ authenticated: auth.isAuthenticated(req), demoPassword: cfg.appEnv !== 'production' && cfg.driverPassword === 'demo1234' }));
+
+  r.use('/api/chofer', auth.requireDriver);
+
+  r.get('/api/chofer/hoy', wrap(async (req, res) => {
+    const today = localParts(now()).date;
+    const trips = await agendaForDate(db, today);
+    const { rows } = await db.query(
+      `SELECT * FROM bookings WHERE status = 'confirmed' AND start_at >= $1 ORDER BY start_at LIMIT 1`,
+      [addMinutes(now(), -20)],
+    );
+    const next = rows[0] ? driverBookingView(rows[0]) : null;
+    if (next) next.dateLabel = formatLongDate(rows[0].start_at);
+    const review = await reviewCount(db);
+    res.json({ date: today, dateLabel: formatLongDate(now()), trips, next, nextIsToday: next?.date === today, reviewCount: review });
+  }));
+
+  r.get('/api/chofer/agenda', wrap(async (req, res) => {
+    const date = String(req.query.date || '');
+    if (!isValidDate(date)) throw new AppError(400, 'date', 'Fecha inválida');
+    const from = localToDate(date, '00:00');
+    const to = localToDate(addDays(date, 1), '00:00');
+    const { rows: blocks } = await db.query(
+      `SELECT id, lower(period) AS start, upper(period) AS "end", reason FROM blocks WHERE period && tstzrange($1,$2) ORDER BY lower(period)`,
+      [from, to],
+    );
+    res.json({
+      date,
+      dateLabel: formatLongDate(from),
+      trips: await agendaForDate(db, date),
+      blocks: blocks.map((b) => blockView(b)),
+    });
+  }));
+
+  r.post('/api/chofer/cotizar', wrap(async (req, res) => {
+    const quote = await createQuote(deps, req.body || {});
+    res.json({ quote: quoteView(quote, await getSettings(db)) });
+  }));
+
+  r.post('/api/chofer/viajes', wrap(async (req, res) => {
+    const b = req.body || {};
+    if (!isValidDate(String(b.date || '')) || !isValidTime(String(b.time || ''))) throw new AppError(400, 'date', 'Indicá fecha y hora de salida.');
+    res.status(201).json(await createDriverTrip(deps, b));
+  }));
+
+  r.post('/api/chofer/viajes/:id/cancelar', wrap(async (req, res) => {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new AppError(404, 'not_found', 'No se encontró el viaje.');
+    res.json(await cancelBooking(db, req.params.id));
+  }));
+
+  r.get('/api/chofer/horarios', wrap(async (req, res) => {
+    res.json({ hours: await getWeeklyHours(db) });
+  }));
+
+  r.put('/api/chofer/horarios', wrap(async (req, res) => {
+    const hours = Array.isArray(req.body?.hours) ? req.body.hours : null;
+    if (!hours || hours.length > 50) throw new AppError(400, 'hours', 'Horarios inválidos');
+    for (const h of hours) {
+      if (!Number.isInteger(h.weekday) || h.weekday < 0 || h.weekday > 6 || !isValidTime(h.start) || !(isValidTime(h.end) || h.end === '24:00')) {
+        throw new AppError(400, 'hours', 'Revisá los horarios: usá el formato 08:00.');
+      }
+      if (timeToMinutes(h.end === '24:00' ? '23:59' : h.end) <= timeToMinutes(h.start)) throw new AppError(400, 'hours', 'La hora de fin tiene que ser posterior a la de inicio.');
+    }
+    await tx(db, async (c) => {
+      await c.query('DELETE FROM weekly_hours');
+      for (const h of hours) {
+        await c.query('INSERT INTO weekly_hours (weekday, start_time, end_time) VALUES ($1,$2,$3)', [h.weekday, h.start, h.end === '24:00' ? '23:59' : h.end]);
+      }
+    });
+    res.json({ hours: await getWeeklyHours(db) });
+  }));
+
+  r.get('/api/chofer/bloqueos', wrap(async (req, res) => {
+    const { rows } = await db.query(
+      `SELECT id, lower(period) AS start, upper(period) AS "end", reason FROM blocks WHERE upper(period) > $1 ORDER BY lower(period) LIMIT 200`,
+      [now()],
+    );
+    res.json({ blocks: rows.map(blockView) });
+  }));
+
+  r.post('/api/chofer/bloqueos', wrap(async (req, res) => {
+    const { date, dateTo, allDay, start, end, reason } = req.body || {};
+    if (!isValidDate(String(date || ''))) throw new AppError(400, 'date', 'Elegí la fecha a bloquear.');
+    let from;
+    let to;
+    if (allDay) {
+      const last = dateTo && isValidDate(dateTo) && dateTo >= date ? dateTo : date;
+      from = localToDate(date, '00:00');
+      to = localToDate(addDays(last, 1), '00:00');
+    } else {
+      if (!isValidTime(String(start || '')) || !isValidTime(String(end || '')) || end <= start) throw new AppError(400, 'time', 'Indicá hora de inicio y de fin (la de fin, posterior).');
+      from = localToDate(date, start);
+      to = localToDate(date, end);
+    }
+    const { rows: [b] } = await db.query(
+      `INSERT INTO blocks (period, reason) VALUES (tstzrange($1,$2), $3) RETURNING id, lower(period) AS start, upper(period) AS "end", reason`,
+      [from, to, String(reason || '').slice(0, 200) || null],
+    );
+    const { rows: overlap } = await db.query(
+      `SELECT count(*)::int AS n FROM bookings WHERE status IN ('confirmed','hold') AND occupied && tstzrange($1,$2)`,
+      [from, to],
+    );
+    res.status(201).json({ block: blockView(b), overlappingTrips: overlap[0].n });
+  }));
+
+  r.delete('/api/chofer/bloqueos/:id', wrap(async (req, res) => {
+    await db.query('DELETE FROM blocks WHERE id = $1', [Number(req.params.id) || 0]);
+    res.json({ ok: true });
+  }));
+
+  r.get('/api/chofer/ajustes', wrap(async (req, res) => {
+    res.json(settingsView(await getSettings(db), cfg));
+  }));
+
+  r.put('/api/chofer/ajustes', wrap(async (req, res) => {
+    const b = req.body || {};
+    const patch = {};
+    if ('businessName' in b) patch.business_name = b.businessName;
+    if ('businessPhone' in b) patch.business_phone = b.businessPhone ? String(b.businessPhone) : null;
+    if ('driverPhone' in b) {
+      if (!b.driverPhone) patch.driver_phone = null;
+      else {
+        const p = normalizeArPhone(b.driverPhone);
+        if (!p) throw new AppError(400, 'driverPhone', 'Revisá tu celular (código de área sin 0 y número sin 15).', { field: 'driverPhone' });
+        patch.driver_phone = p;
+      }
+    }
+    for (const [k, col] of [['ratePerKm', 'rate_per_km'], ['marginMin', 'margin_min'], ['slotStepMin', 'slot_step_min'], ['minNoticeMin', 'min_notice_min'], ['holdMin', 'hold_min'], ['horizonDays', 'horizon_days']]) {
+      if (k in b) patch[col] = Number(b[k]);
+    }
+    try {
+      res.json(settingsView(await updateSettings(db, patch), cfg));
+    } catch (err) {
+      if (err.field) throw new AppError(400, 'invalid', `Revisá el valor de "${FIELD_LABELS[err.field] || err.field}".`, { field: err.field });
+      throw err;
+    }
+  }));
+
+  r.get('/api/chofer/revisar', wrap(async (req, res) => {
+    const { rows: bookings } = await db.query(
+      `SELECT * FROM bookings WHERE review_reason IS NOT NULL AND resolved_at IS NULL ORDER BY start_at`,
+    );
+    const { rows: pays } = await db.query(
+      `SELECT p.*, b.code, b.passenger_name, b.passenger_phone, b.start_at
+         FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id
+        WHERE p.review_reason IS NOT NULL AND p.resolved_at IS NULL ORDER BY p.created_at DESC`,
+    );
+    res.json({
+      bookings: bookings.map((b) => ({ ...driverBookingView(b), dateLabel: formatLongDate(b.start_at) })),
+      payments: pays.map((p) => ({
+        id: p.id, provider: p.provider, providerPaymentId: p.provider_payment_id, status: p.status, amount: Number(p.amount),
+        reason: p.review_reason, code: p.code, passengerName: p.passenger_name, passengerPhoneLabel: formatPhone(p.passenger_phone), passengerPhone: p.passenger_phone,
+        when: p.start_at ? `${formatLongDate(p.start_at)} ${formatTime(p.start_at)} h` : null,
+      })),
+    });
+  }));
+
+  r.post('/api/chofer/revisar/reserva/:id/resolver', wrap(async (req, res) => {
+    await db.query('UPDATE bookings SET resolved_at = now() WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  }));
+
+  r.post('/api/chofer/revisar/pago/:id/resolver', wrap(async (req, res) => {
+    await db.query('UPDATE payments SET resolved_at = now() WHERE id = $1', [Number(req.params.id) || 0]);
+    res.json({ ok: true });
+  }));
+
+  r.get('/api/chofer/mensajes', wrap(async (req, res) => {
+    const { rows } = await db.query(
+      `SELECT n.*, b.code FROM notifications n JOIN bookings b ON b.id = n.booking_id ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
+    );
+    res.json({
+      channel: messenger.name,
+      messages: rows.map((n) => ({
+        id: n.id, code: n.code, recipient: n.recipient, kind: n.kind, status: n.status, attempts: n.attempts,
+        toLabel: n.to_phone ? formatPhone(n.to_phone) : null, body: n.body, error: n.last_error, createdAt: n.created_at,
+      })),
+    });
+  }));
+
+  r.post('/api/chofer/mensajes/:id/reintentar', wrap(async (req, res) => {
+    res.json(await retryNotification(db, messenger, cfg, Number(req.params.id) || 0));
+  }));
+
+  r.post('/api/chofer/vencer-retenciones', wrap(async (req, res) => {
+    await expireHolds(db);
+    res.json({ ok: true });
+  }));
+
+  return r;
+}
+
+const FIELD_LABELS = {
+  business_name: 'Nombre del servicio', rate_per_km: 'Tarifa por kilómetro', margin_min: 'Margen entre viajes',
+  slot_step_min: 'Intervalo de horarios', min_notice_min: 'Anticipación mínima', hold_min: 'Tiempo para pagar', horizon_days: 'Días hacia adelante',
+};
+
+async function reviewCount(db) {
+  const { rows } = await db.query(
+    `SELECT (SELECT count(*) FROM bookings WHERE review_reason IS NOT NULL AND resolved_at IS NULL)
+          + (SELECT count(*) FROM payments WHERE review_reason IS NOT NULL AND resolved_at IS NULL) AS n`,
+  );
+  return Number(rows[0].n);
+}
+
+function blockView(b) {
+  const s = localParts(b.start);
+  const e = localParts(new Date(b.end.getTime() - 1));
+  const allDay = s.time === '00:00' && localParts(b.end).time === '00:00';
+  return {
+    id: b.id,
+    reason: b.reason,
+    allDay,
+    startDate: s.date,
+    endDate: e.date,
+    start: s.time,
+    end: localParts(b.end).time,
+    label: allDay
+      ? (s.date === e.date ? `${formatLongDate(b.start)} · todo el día` : `Del ${formatLongDate(b.start)} al ${formatLongDate(new Date(b.end.getTime() - 1))}`)
+      : `${formatLongDate(b.start)} · ${formatTime(b.start)} a ${formatTime(b.end)} h`,
+  };
+}
+
+function settingsView(s, cfg) {
+  return {
+    businessName: s.business_name,
+    businessPhone: s.business_phone,
+    driverPhone: s.driver_phone || cfg.driverPhone || null,
+    driverPhoneLabel: formatPhone(s.driver_phone || cfg.driverPhone),
+    ratePerKm: Number(s.rate_per_km),
+    marginMin: s.margin_min,
+    slotStepMin: s.slot_step_min,
+    minNoticeMin: s.min_notice_min,
+    holdMin: s.hold_min,
+    horizonDays: s.horizon_days,
+    integrations: {
+      maps: cfg.demo.maps ? 'demo' : 'google',
+      payments: cfg.demo.payments ? 'demo' : (cfg.mercadopago.accessToken.startsWith('TEST-') ? 'mercadopago_test' : 'mercadopago'),
+      messaging: cfg.demo.messaging ? 'demo' : 'whatsapp',
+    },
+  };
+}

@@ -1,0 +1,32 @@
+{
+  "name": "reservas-viajes",
+  "version": "1.0.0",
+  "description": "Reservas de viajes privados: calendario, cotización por km, pago con Mercado Pago y agenda del chofer",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node scripts/dev.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bladeproductionsarg-dev/nicolas-fuentes-.git"
+  },
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/bladeproductionsarg-dev/nicolas-fuentes-/issues"
+  },
+  "homepage": "https://github.com/bladeproductionsarg-dev/nicolas-fuentes-#readme",
+  "dependencies": {
+    "express": "^4.22.3",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  }
+}

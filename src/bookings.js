@@ -1,0 +1,569 @@
+// Reservas: cotización, retención de la franja, pago, confirmación y avisos.
+import crypto from 'node:crypto';
+import { tx, EXCLUSION_VIOLATION } from './db.js';
+import { getSettings } from './settings.js';
+import { expireHolds, loadAgenda, checkFit, suggestAlternatives } from './availability.js';
+import { enqueueNotifications, dispatchPending } from './messaging/index.js';
+import {
+  now as clockNow, localToDate, localParts, addMinutes, formatLongDate, formatTime, formatArs,
+} from './time.js';
+
+export class AppError extends Error {
+  constructor(status, code, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    Object.assign(this, extra);
+  }
+}
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newCode() {
+  const bytes = crypto.randomBytes(6);
+  return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+}
+const newToken = () => crypto.randomBytes(18).toString('base64url');
+
+/** Celular argentino → formato internacional para WhatsApp (549 + código de área + número). */
+export function normalizeArPhone(input) {
+  let d = String(input || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('54')) {
+    d = d.slice(2);
+    if (d.startsWith('9')) d = d.slice(1);
+  }
+  if (d.startsWith('0')) d = d.slice(1);
+  if (d.length === 12) {
+    for (const areaLen of [2, 3, 4]) {
+      if (d.slice(areaLen, areaLen + 2) === '15') {
+        d = d.slice(0, areaLen) + d.slice(areaLen + 2);
+        break;
+      }
+    }
+  }
+  return d.length === 10 ? `549${d}` : null;
+}
+
+export function formatPhone(p) {
+  if (!p) return '';
+  const m = /^549(\d{2,4})(\d+)$/.exec(p);
+  if (!m) return `+${p}`;
+  const area = p.startsWith('54911') ? '11' : m[1];
+  const rest = p.slice(3 + area.length);
+  return `+54 9 ${area} ${rest.slice(0, rest.length - 4)}-${rest.slice(-4)}`;
+}
+
+const round1 = (x) => Math.round(x * 10) / 10;
+
+// ───────────────────────── Cotización ─────────────────────────
+
+export async function createQuote({ db, maps }, { originId, destinationId, sessionToken }) {
+  if (!originId) throw new AppError(400, 'origin_missing', 'Elegí la dirección de partida de la lista de sugerencias.', { field: 'origin' });
+  if (!destinationId) throw new AppError(400, 'destination_missing', 'Elegí la dirección de destino de la lista de sugerencias.', { field: 'destination' });
+  const [o, d] = await Promise.all([maps.resolve(originId, sessionToken), maps.resolve(destinationId, sessionToken)]);
+  for (const [r, field, label] of [[o, 'origin', 'de partida'], [d, 'destination', 'de destino']]) {
+    if (!r.ok && r.code === 'not_precise') throw new AppError(422, 'not_precise', `A la dirección ${label} le falta la altura (el número de la calle). Escribí calle y número, por ejemplo "San Martín 100", y elegila de la lista.`, { field });
+    if (!r.ok) throw new AppError(422, 'not_found', `No encontramos la dirección ${label}. Revisá cómo está escrita y elegila de la lista.`, { field });
+  }
+  const route = await maps.route(o.place, d.place);
+  if (!route.ok) {
+    if (route.code === 'same_place') throw new AppError(422, 'same_place', 'La dirección de partida y la de destino son la misma. Corregí una de las dos.', { field: 'destination' });
+    throw new AppError(422, 'no_route', 'No pudimos calcular un recorrido en auto entre esas dos direcciones. Revisá que las dos sean correctas.', { field: 'destination' });
+  }
+  const settings = await getSettings(db);
+  const km = round1(route.distanceMeters / 1000);
+  const durationMin = Math.max(10, Math.ceil(route.durationSeconds / 60 / 5) * 5);
+  const rate = Number(settings.rate_per_km);
+  const total = Math.round(km * rate);
+  const { rows } = await db.query(
+    `INSERT INTO quotes (origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng, distance_km, duration_min, rate_per_km, total_ars, maps_provider, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [o.place.label, o.place.lat, o.place.lng, d.place.label, d.place.lat, d.place.lng, km, durationMin, rate, total, maps.name, addMinutes(clockNow(), 45)],
+  );
+  return rows[0];
+}
+
+export function quoteView(q, settings) {
+  return {
+    id: q.id,
+    origin: q.origin_label,
+    destination: q.dest_label,
+    distanceKm: Number(q.distance_km),
+    durationMin: q.duration_min,
+    ratePerKm: Number(q.rate_per_km),
+    total: Number(q.total_ars),
+    totalLabel: formatArs(q.total_ars),
+    rateLabel: formatArs(q.rate_per_km),
+    marginMin: settings.margin_min,
+  };
+}
+
+const FIT_MESSAGES = {
+  past: 'Ese horario ya no se puede reservar.',
+  closed: 'Ese horario está fuera de los días y horarios de trabajo.',
+  too_long: 'El viaje es demasiado largo para ese horario: terminaría después del horario de trabajo.',
+  blocked: 'El chofer no está disponible en ese horario.',
+  busy: 'El viaje completo no entra en ese horario porque se superpone con otro viaje.',
+};
+
+/** Comprueba si el viaje cotizado entra en la agenda a la hora elegida y, si no, ofrece alternativas. */
+export async function checkQuoteFit({ db }, quote, date, time, { excludeBookingId = null } = {}) {
+  const settings = await getSettings(db);
+  const start = localToDate(date, time);
+  const ctx = await loadAgenda(db, addMinutes(start, -1440), addMinutes(start, quote.duration_min + settings.margin_min + 1440), { excludeBookingId });
+  const fit = checkFit(ctx, start, quote.duration_min, settings.margin_min);
+  if (fit.ok) {
+    return { ok: true, arrival: formatTime(fit.end) };
+  }
+  const suggestions = await suggestAlternatives(db, start, quote.duration_min, settings.margin_min, { excludeBookingId });
+  return { ok: false, reason: fit.reason, message: FIT_MESSAGES[fit.reason], suggestions: suggestions.map(suggestionView) };
+}
+
+export function suggestionView({ date, time }) {
+  const d = localToDate(date, time);
+  return { date, time, label: `${capitalize(formatLongDate(d))} · ${time} h` };
+}
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ───────────────────────── Retención y pago ─────────────────────────
+
+async function loadQuote(c, quoteId) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(quoteId || ''))) throw new AppError(400, 'quote_missing', 'Falta calcular el viaje.');
+  const { rows } = await c.query('SELECT * FROM quotes WHERE id = $1', [quoteId]);
+  if (!rows.length) throw new AppError(404, 'quote_missing', 'No encontramos la cotización. Volvé a calcular el viaje.');
+  if (rows[0].expires_at <= clockNow()) throw new AppError(410, 'quote_expired', 'Pasó mucho tiempo desde que calculamos el precio. Tocá "Calcular" de nuevo.');
+  return rows[0];
+}
+
+/**
+ * Crea la reserva retenida (hold) y abre el pago.
+ * Se vuelve a verificar la disponibilidad justo antes de abrir el pago; la base de datos
+ * rechaza cualquier superposición aunque dos personas lleguen al mismo tiempo.
+ */
+export async function createBookingAndCheckout(deps, input) {
+  const { db, payments, cfg } = deps;
+  const name = String(input.name || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 80) throw new AppError(400, 'name', 'Escribí tu nombre.', { field: 'name' });
+  const phone = normalizeArPhone(input.phone);
+  if (!phone) throw new AppError(400, 'phone', 'Revisá el celular: escribí el código de área sin 0 y el número sin 15. Por ejemplo: 11 2345 6789.', { field: 'phone' });
+  if (!cfg.paymentMethods.includes(payments.method)) throw new AppError(400, 'payment_method', 'Ese medio de pago no está habilitado.');
+
+  let booking;
+  try {
+    booking = await tx(db, async (c) => {
+      await expireHolds(c);
+      if (input.replace?.code && input.replace?.token) {
+        await c.query(
+          `UPDATE bookings SET status = 'cancelled'
+            WHERE code = $1 AND access_token = $2 AND status = 'hold' AND payment_status IN ('none', 'rejected')`,
+          [input.replace.code, input.replace.token],
+        );
+      }
+      const quote = await loadQuote(c, input.quoteId);
+      const settings = await getSettings(c);
+      const start = localToDate(input.date, input.time);
+      const ctx = await loadAgenda(c, addMinutes(start, -1440), addMinutes(start, quote.duration_min + settings.margin_min + 1440));
+      const fit = checkFit(ctx, start, quote.duration_min, settings.margin_min);
+      if (!fit.ok) throw new AppError(409, 'not_available', FIT_MESSAGES[fit.reason], { reason: fit.reason, start, quote, settings });
+      const holdUntil = addMinutes(clockNow(), settings.hold_min);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          await c.query('SAVEPOINT ins');
+          const { rows } = await c.query(
+            `INSERT INTO bookings (code, access_token, source, status, start_at, end_at, occupied, hold_expires_at,
+                                   passenger_name, passenger_phone, origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng,
+                                   distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id)
+             VALUES ($1,$2,'web','hold',$3,$4,tstzrange($3,$5),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+             RETURNING *`,
+            [newCode(), newToken(), start, fit.end, fit.occEnd, holdUntil, name, phone,
+              quote.origin_label, quote.origin_lat, quote.origin_lng, quote.dest_label, quote.dest_lat, quote.dest_lng,
+              quote.distance_km, quote.duration_min, quote.rate_per_km, quote.total_ars, settings.margin_min, quote.id],
+          );
+          return rows[0];
+        } catch (err) {
+          await c.query('ROLLBACK TO SAVEPOINT ins');
+          if (err.code === '23505') continue; // código repetido: se genera otro
+          if (err.code === EXCLUSION_VIOLATION) throw new AppError(409, 'not_available', FIT_MESSAGES.busy, { reason: 'busy', start, quote, settings });
+          throw err;
+        }
+      }
+      throw new Error('No se pudo generar un código de reserva');
+    });
+  } catch (err) {
+    if (err.code === 'not_available') {
+      const sug = await suggestAlternatives(db, err.start, err.quote.duration_min, err.settings.margin_min);
+      err.suggestions = sug.map(suggestionView);
+      delete err.start; delete err.quote; delete err.settings;
+    }
+    throw err;
+  }
+
+  const checkout = await openCheckout(deps, booking);
+  return { booking, checkout };
+}
+
+async function openCheckout({ db, payments, cfg }, booking) {
+  const settings = await getSettings(db);
+  const returnUrl = `${cfg.publicUrl}/reserva/${booking.code}?t=${booking.access_token}`;
+  let chk;
+  try {
+    chk = await payments.createCheckout(booking, {
+      returnUrl,
+      title: `Viaje ${formatLongDate(booking.start_at)} ${formatTime(booking.start_at)} h · ${settings.business_name}`,
+    });
+  } catch (err) {
+    // Si no se pudo abrir el pago, se libera la franja enseguida.
+    await db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1 AND status = 'hold' AND payment_status = 'none'`, [booking.id]);
+    throw new AppError(502, 'payment_unavailable', 'No pudimos abrir el pago en este momento. Probá de nuevo en unos minutos.');
+  }
+  await db.query(
+    'INSERT INTO checkouts (id, booking_id, provider, redirect_url, amount) VALUES ($1,$2,$3,$4,$5)',
+    [chk.id, booking.id, payments.name, chk.redirectUrl, booking.total_ars],
+  );
+  return { id: chk.id, redirectUrl: chk.redirectUrl };
+}
+
+/** Reintentar el pago sin volver a cargar todo: renueva la retención si la franja sigue libre. */
+export async function retryPayment(deps, code, token) {
+  const { db } = deps;
+  const booking = await tx(db, async (c) => {
+    await expireHolds(c);
+    const b = await findBooking(c, code, token, { forUpdate: true });
+    if (b.status === 'confirmed' || b.status === 'conflict') throw new AppError(409, 'already_paid', 'Este viaje ya tiene un pago aprobado.');
+    if (b.payment_status === 'pending') throw new AppError(409, 'payment_pending', 'Todavía estamos verificando un pago de este viaje. Esperá unos minutos antes de pagar de nuevo.');
+    const settings = await getSettings(c);
+    const holdUntil = addMinutes(clockNow(), settings.hold_min);
+    if (b.status === 'hold') {
+      const { rows } = await c.query(`UPDATE bookings SET hold_expires_at = $2 WHERE id = $1 RETURNING *`, [b.id, holdUntil]);
+      return rows[0];
+    }
+    // Vencida o cancelada: se intenta retener de nuevo la misma franja.
+    const ctx = await loadAgenda(c, addMinutes(b.start_at, -1440), addMinutes(b.end_at, 1440 + b.margin_min), { excludeBookingId: b.id });
+    const fit = checkFit(ctx, b.start_at, b.duration_min, b.margin_min);
+    if (!fit.ok) throw new AppError(409, 'not_available', FIT_MESSAGES[fit.reason], { reason: fit.reason, booking: b });
+    try {
+      await c.query('SAVEPOINT rehold');
+      const { rows } = await c.query(
+        `UPDATE bookings SET status = 'hold', hold_expires_at = $2, payment_status = 'none' WHERE id = $1 RETURNING *`,
+        [b.id, holdUntil],
+      );
+      return rows[0];
+    } catch (err) {
+      await c.query('ROLLBACK TO SAVEPOINT rehold');
+      if (err.code === EXCLUSION_VIOLATION) throw new AppError(409, 'not_available', FIT_MESSAGES.busy, { reason: 'busy', booking: b });
+      throw err;
+    }
+  }).catch(async (err) => {
+    if (err.code === 'not_available' && err.booking) {
+      const sug = await suggestAlternatives(db, err.booking.start_at, err.booking.duration_min, err.booking.margin_min, { excludeBookingId: err.booking.id });
+      err.suggestions = sug.map(suggestionView);
+      delete err.booking;
+    }
+    throw err;
+  });
+  const checkout = await openCheckout(deps, booking);
+  return { booking, checkout };
+}
+
+export async function findBooking(c, code, token, { forUpdate = false } = {}) {
+  const { rows } = await c.query(
+    `SELECT * FROM bookings WHERE code = $1 ${forUpdate ? 'FOR UPDATE' : ''}`,
+    [String(code || '').toUpperCase()],
+  );
+  const b = rows[0];
+  const ok = b && token && b.access_token.length === String(token).length
+    && crypto.timingSafeEqual(Buffer.from(b.access_token), Buffer.from(String(token)));
+  if (!ok) throw new AppError(404, 'not_found', 'No encontramos esa reserva. Revisá el enlace.');
+  return b;
+}
+
+// ───────────────────────── Procesamiento de pagos ─────────────────────────
+
+const PENDING = new Set(['pending', 'in_process', 'authorized', 'in_mediation']);
+const FAILED = new Set(['rejected', 'cancelled']);
+const REVERSED = new Set(['refunded', 'charged_back']);
+
+/**
+ * Aplica el estado real de un pago (consultado al proveedor) a su reserva.
+ * Es idempotente: procesar dos veces el mismo pago no cambia nada ni genera avisos nuevos.
+ */
+export async function applyPayment(deps, info) {
+  const { db, payments, messenger, cfg } = deps;
+  const result = await tx(db, async (c) => {
+    const ref = String(info.externalReference || '');
+    const { rows: [b] } = /^[0-9a-f-]{36}$/i.test(ref)
+      ? await c.query('SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [ref])
+      : { rows: [] };
+
+    const { rows: [prev] } = await c.query(
+      'SELECT * FROM payments WHERE provider = $1 AND provider_payment_id = $2 FOR UPDATE',
+      [payments.name, info.id],
+    );
+    let payRow;
+    if (prev) {
+      ({ rows: [payRow] } = await c.query(
+        `UPDATE payments SET status = $2, status_detail = $3, amount = $4, currency = $5, raw = $6, updated_at = now() WHERE id = $1 RETURNING *`,
+        [prev.id, info.status, info.statusDetail, info.amount, info.currency, info.raw],
+      ));
+    } else {
+      ({ rows: [payRow] } = await c.query(
+        `INSERT INTO payments (booking_id, provider, provider_payment_id, status, status_detail, amount, currency, raw)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [b?.id ?? null, payments.name, info.id, info.status, info.statusDetail, info.amount, info.currency, info.raw],
+      ));
+    }
+    const flagPayment = (reason) => c.query('UPDATE payments SET review_reason = COALESCE(review_reason, $2) WHERE id = $1', [payRow.id, reason]);
+
+    if (!b) {
+      await flagPayment('Pago sin reserva asociada');
+      return { outcome: 'unknown_booking' };
+    }
+
+    if (info.status === 'approved') {
+      const amountOk = Math.abs(Number(info.amount) - Number(b.total_ars)) < 0.01 && info.currency === 'ARS';
+      if (!amountOk) {
+        await flagPayment(`Importe o moneda no coinciden (recibido ${info.amount} ${info.currency}, esperado ${b.total_ars} ARS)`);
+        return { outcome: 'amount_mismatch', bookingId: b.id };
+      }
+      if (b.status === 'confirmed' || b.status === 'conflict') {
+        if (b.paid_payment_id && b.paid_payment_id !== info.id) {
+          await flagPayment('Pago duplicado: el viaje ya estaba pagado con otro cobro (revisar devolución)');
+          return { outcome: 'duplicate_payment', bookingId: b.id };
+        }
+        return { outcome: b.status === 'confirmed' ? 'already_confirmed' : 'already_conflict', bookingId: b.id };
+      }
+
+      // hold (vigente o vencido), expired o cancelled: se vuelve a verificar la agenda antes de confirmar.
+      await expireHoldsExcept(c, b.id);
+      const { rows: blk } = await c.query('SELECT 1 FROM blocks WHERE period && $1::tstzrange LIMIT 1', [b.occupied]);
+      let confirmed = false;
+      if (!blk.length) {
+        try {
+          await c.query('SAVEPOINT confirm');
+          await c.query(
+            `UPDATE bookings SET status = 'confirmed', payment_status = 'approved', hold_expires_at = NULL,
+                    confirmed_at = $2, paid_payment_id = $3 WHERE id = $1`,
+            [b.id, clockNow(), info.id],
+          );
+          confirmed = true;
+        } catch (err) {
+          await c.query('ROLLBACK TO SAVEPOINT confirm');
+          if (err.code !== EXCLUSION_VIOLATION) throw err;
+        }
+      }
+      const { rows: [fresh] } = await c.query('SELECT * FROM bookings WHERE id = $1', [b.id]);
+      if (confirmed) {
+        await enqueueNotifications(c, fresh, 'confirmed', deps.messenger.name);
+        return { outcome: 'confirmed', bookingId: b.id };
+      }
+      // Pago aprobado tarde y la franja ya la ocupó otra persona: se registra para resolver.
+      const { rows: [conf] } = await c.query(
+        `UPDATE bookings SET status = 'conflict', payment_status = 'approved', paid_payment_id = $2, hold_expires_at = NULL,
+                review_reason = 'Pago aprobado cuando el horario ya estaba ocupado: coordinar otro horario o devolver el dinero'
+          WHERE id = $1 RETURNING *`,
+        [b.id, info.id],
+      );
+      await flagPayment('Horario ocupado al acreditarse el pago');
+      await enqueueNotifications(c, conf, 'conflict', deps.messenger.name);
+      return { outcome: 'conflict', bookingId: b.id };
+    }
+
+    if (PENDING.has(info.status)) {
+      if (b.status === 'hold' || b.status === 'expired') {
+        if (b.payment_status !== 'approved') await c.query(`UPDATE bookings SET payment_status = 'pending' WHERE id = $1`, [b.id]);
+      }
+      return { outcome: 'pending', bookingId: b.id };
+    }
+    if (FAILED.has(info.status)) {
+      if ((b.status === 'hold' || b.status === 'expired') && b.payment_status !== 'approved') {
+        await c.query(`UPDATE bookings SET payment_status = 'rejected' WHERE id = $1`, [b.id]);
+      }
+      return { outcome: 'rejected', bookingId: b.id };
+    }
+    if (REVERSED.has(info.status) && b.paid_payment_id === info.id) {
+      await c.query(`UPDATE bookings SET payment_status = 'refunded', review_reason = COALESCE(review_reason, 'El pago fue devuelto o desconocido') WHERE id = $1`, [b.id]);
+      return { outcome: 'refunded', bookingId: b.id };
+    }
+    return { outcome: 'ignored', bookingId: b.id };
+  });
+
+  if (result.bookingId) await dispatchPending(db, messenger, cfg, { bookingId: result.bookingId });
+  return result;
+}
+
+async function expireHoldsExcept(c, bookingId) {
+  await c.query(
+    `UPDATE bookings SET status = 'expired' WHERE status = 'hold' AND hold_expires_at <= $1 AND id <> $2`,
+    [clockNow(), bookingId],
+  );
+}
+
+/** Consulta el pago al proveedor y lo aplica (usado por el webhook). */
+export async function processPaymentId(deps, paymentId) {
+  const info = await deps.payments.getPayment(paymentId);
+  return applyPayment(deps, info);
+}
+
+/** Si se perdió una notificación, al consultar el estado se busca el pago en el proveedor (máx. cada 10 s). */
+export async function reconcile(deps, booking) {
+  if (!['hold', 'expired'].includes(booking.status) || booking.payment_status === 'approved') return false;
+  const { rows } = await deps.db.query(
+    `UPDATE bookings SET last_reconciled_at = $2
+      WHERE id = $1 AND (last_reconciled_at IS NULL OR last_reconciled_at < $2::timestamptz - interval '10 seconds')
+        AND EXISTS (SELECT 1 FROM checkouts WHERE booking_id = $1)
+      RETURNING id`,
+    [booking.id, clockNow()],
+  );
+  if (!rows.length) return false;
+  try {
+    const list = await deps.payments.searchByReference(booking.id);
+    for (const p of list.reverse()) await applyPayment(deps, p);
+    return list.length > 0;
+  } catch (err) {
+    console.warn('No se pudo consultar el pago:', err.message);
+    return false;
+  }
+}
+
+// ───────────────────────── Vistas ─────────────────────────
+
+export async function bookingPublicView(deps, b) {
+  const settings = await getSettings(deps.db);
+  const expired = b.status === 'hold' && b.hold_expires_at <= clockNow();
+  const status = expired ? 'expired' : b.status;
+  const { rows: [chk] } = await deps.db.query('SELECT id, redirect_url FROM checkouts WHERE booking_id = $1 ORDER BY created_at DESC LIMIT 1', [b.id]);
+  return {
+    code: b.code,
+    status,
+    paymentStatus: b.payment_status,
+    date: localParts(b.start_at).date,
+    time: formatTime(b.start_at),
+    dateLabel: capitalize(formatLongDate(b.start_at)),
+    arrival: formatTime(b.end_at),
+    origin: b.origin_label,
+    destination: b.dest_label,
+    distanceKm: b.distance_km === null ? null : Number(b.distance_km),
+    durationMin: b.duration_min,
+    rateLabel: b.rate_per_km === null ? null : formatArs(b.rate_per_km),
+    total: Number(b.total_ars),
+    totalLabel: formatArs(b.total_ars),
+    passengerName: b.passenger_name,
+    holdExpiresAt: status === 'hold' ? b.hold_expires_at : null,
+    holdExpiresLabel: status === 'hold' ? formatTime(b.hold_expires_at) : null,
+    checkoutUrl: status === 'hold' && chk ? chk.redirect_url : null,
+    checkoutId: chk?.id ?? null,
+    businessName: settings.business_name,
+    businessPhone: settings.business_phone,
+  };
+}
+
+// ───────────────────────── Chofer ─────────────────────────
+
+export function driverBookingView(b) {
+  return {
+    id: b.id,
+    code: b.code,
+    source: b.source,
+    status: b.status,
+    paymentStatus: b.payment_status,
+    date: localParts(b.start_at).date,
+    time: formatTime(b.start_at),
+    arrival: formatTime(b.end_at),
+    startAt: b.start_at,
+    passengerName: b.passenger_name,
+    passengerPhone: b.passenger_phone,
+    passengerPhoneLabel: formatPhone(b.passenger_phone),
+    origin: b.origin_label,
+    originLat: b.origin_lat,
+    originLng: b.origin_lng,
+    destination: b.dest_label,
+    distanceKm: b.distance_km === null ? null : Number(b.distance_km),
+    durationMin: b.duration_min,
+    total: Number(b.total_ars),
+    totalLabel: formatArs(b.total_ars),
+    holdExpiresLabel: b.status === 'hold' ? formatTime(b.hold_expires_at) : null,
+    notes: b.notes,
+    reviewReason: b.review_reason,
+    resolvedAt: b.resolved_at,
+  };
+}
+
+export async function agendaForDate(db, dateStr) {
+  const from = localToDate(dateStr, '00:00');
+  const to = addMinutes(from, 1440);
+  await expireHolds(db);
+  const { rows } = await db.query(
+    `SELECT * FROM bookings
+      WHERE start_at >= $1 AND start_at < $2 AND status IN ('hold', 'confirmed', 'conflict')
+      ORDER BY start_at`,
+    [from, to],
+  );
+  return rows.map(driverBookingView);
+}
+
+/** Viaje acordado por teléfono: ocupa disponibilidad igual que uno web. */
+export async function createDriverTrip({ db }, input) {
+  const name = String(input.name || '').trim();
+  if (name.length < 2) throw new AppError(400, 'name', 'Falta el nombre del pasajero.', { field: 'name' });
+  const phone = normalizeArPhone(input.phone);
+  if (!phone) throw new AppError(400, 'phone', 'Revisá el celular (código de área sin 0 y número sin 15).', { field: 'phone' });
+  const start = localToDate(input.date, input.time);
+  const settings = await getSettings(db);
+  let quote = null;
+  if (input.quoteId) {
+    const { rows } = await db.query('SELECT * FROM quotes WHERE id = $1', [input.quoteId]);
+    quote = rows[0] || null;
+  }
+  const durationMin = quote ? quote.duration_min : Number(input.durationMin);
+  if (!Number.isInteger(durationMin) || durationMin < 5 || durationMin > 24 * 60) throw new AppError(400, 'duration', 'Indicá la duración estimada en minutos.', { field: 'durationMin' });
+  const origin = quote ? quote.origin_label : String(input.origin || '').trim();
+  const dest = quote ? quote.dest_label : String(input.destination || '').trim();
+  if (!origin) throw new AppError(400, 'origin', 'Falta el origen.', { field: 'origin' });
+  if (!dest) throw new AppError(400, 'destination', 'Falta el destino.', { field: 'destination' });
+  const total = input.total !== undefined && input.total !== '' && input.total !== null ? Number(input.total) : quote ? Number(quote.total_ars) : NaN;
+  if (!Number.isFinite(total) || total < 0) throw new AppError(400, 'total', 'Indicá el importe.', { field: 'total' });
+  const payment = ['cash', 'paid_offline'].includes(input.paymentStatus) ? input.paymentStatus : 'cash';
+  const end = addMinutes(start, durationMin);
+  const occEnd = addMinutes(end, settings.margin_min);
+
+  const { rows: blk } = await db.query('SELECT reason FROM blocks WHERE period && tstzrange($1, $2) LIMIT 1', [start, occEnd]);
+  if (blk.length && !input.ignoreBlocks) throw new AppError(409, 'blocked', 'Ese horario está bloqueado en tu agenda. Quitá el bloqueo primero.');
+
+  return tx(db, async (c) => {
+    await expireHolds(c);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await c.query('SAVEPOINT ins');
+        const { rows } = await c.query(
+          `INSERT INTO bookings (code, access_token, source, status, payment_status, start_at, end_at, occupied,
+                                 passenger_name, passenger_phone, origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng,
+                                 distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id, notes, confirmed_at)
+           VALUES ($1,$2,'driver','confirmed',$3,$4,$5,tstzrange($4,$6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+           RETURNING *`,
+          [newCode(), newToken(), payment, start, end, occEnd, name, phone,
+            origin, quote?.origin_lat ?? null, quote?.origin_lng ?? null, dest, quote?.dest_lat ?? null, quote?.dest_lng ?? null,
+            quote?.distance_km ?? null, durationMin, quote?.rate_per_km ?? null, total, settings.margin_min, quote?.id ?? null,
+            String(input.notes || '').slice(0, 500) || null, clockNow()],
+        );
+        return driverBookingView(rows[0]);
+      } catch (err) {
+        await c.query('ROLLBACK TO SAVEPOINT ins');
+        if (err.code === '23505') continue;
+        if (err.code === EXCLUSION_VIOLATION) throw new AppError(409, 'busy', 'Ese horario se superpone con otro viaje de tu agenda (contando el margen entre viajes).');
+        throw err;
+      }
+    }
+    throw new Error('No se pudo generar el código');
+  });
+}
+
+export async function cancelBooking(db, id) {
+  const { rows } = await db.query(
+    `UPDATE bookings SET status = 'cancelled', hold_expires_at = NULL WHERE id = $1 AND status IN ('hold', 'confirmed', 'conflict') RETURNING *`,
+    [id],
+  );
+  if (!rows.length) throw new AppError(404, 'not_found', 'No se encontró el viaje.');
+  return driverBookingView(rows[0]);
+}
+
+export { formatArs };

@@ -1,0 +1,420 @@
+// Panel privado del chofer.
+import { api, h, $, fill, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '/ui.js';
+
+const main = $('#contenido');
+let config = null;
+let view = new URLSearchParams(location.search).get('ver') || 'hoy';
+let agendaDate = null;
+
+const VIEWS = [
+  ['hoy', 'Hoy'],
+  ['agenda', 'Agenda'],
+  ['nuevo', 'Cargar viaje'],
+  ['horarios', 'Horarios y bloqueos'],
+  ['ajustes', 'Tarifa y ajustes'],
+  ['revisar', 'Para revisar'],
+  ['mensajes', 'Mensajes'],
+];
+
+function setView(v, push = true) {
+  view = v;
+  if (push) history.pushState({ v }, '', v === 'hoy' ? '/chofer' : `/chofer?ver=${v}`);
+  render();
+}
+window.addEventListener('popstate', (e) => { view = e.state?.v || 'hoy'; render(); });
+
+function tabs(reviewCount) {
+  return h('nav', { 'aria-label': 'Secciones del panel' },
+    h('div', { class: 'tabs' },
+      VIEWS.map(([id, label]) => h('button', {
+        type: 'button', 'aria-current': id === view ? 'page' : null, onclick: () => setView(id),
+      }, label, id === 'revisar' && reviewCount ? h('span', { class: 'badge' }, reviewCount) : null)),
+      h('button', { type: 'button', class: 'btn-link', onclick: logout }, 'Salir')));
+}
+
+let lastReview = 0;
+function frame(title, ...content) {
+  fill(main, tabs(lastReview), h('h1', { tabindex: '-1' }, title), ...content);
+  main.querySelector('h1').focus({ preventScroll: true });
+}
+
+async function logout() {
+  await api('/api/chofer/logout', { method: 'POST' }).catch(() => {});
+  renderLogin();
+}
+
+function errorBox(e) {
+  return h('div', { class: 'notice err', role: 'alert' }, h('strong', {}, 'No se pudo completar.'), e.message);
+}
+
+// ───────── Viajes ─────────
+const PAY = {
+  approved: ['ok', 'Pagado con Mercado Pago'],
+  pending: ['warn', 'Pago en verificación'],
+  none: ['info', 'Esperando el pago'],
+  rejected: ['err', 'Pago rechazado (puede reintentar)'],
+  cash: ['warn', 'Cobrar en el viaje'],
+  paid_offline: ['ok', 'Pagado aparte'],
+  refunded: ['err', 'Pago devuelto'],
+};
+
+function mapsUrl(t) {
+  const q = t.originLat && t.originLng ? `${t.originLat},${t.originLng}` : t.origin;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+}
+
+function tripCard(t, { next = false, onChange } = {}) {
+  const [pcls, plabel] = PAY[t.paymentStatus] || ['info', t.paymentStatus];
+  const statusPill = t.status === 'hold'
+    ? h('span', { class: 'pill info' }, `Retenido hasta ${t.holdExpiresLabel} h`)
+    : t.status === 'conflict' ? h('span', { class: 'pill err' }, 'Pago con horario ocupado') : null;
+  return h('article', { class: `trip${next ? ' next' : ''}` },
+    next ? h('p', { class: 'steps' }, t.date === config.today ? 'Próximo pasajero a buscar' : `Próximo viaje · ${longDate(t.date)}`) : null,
+    h('div', { class: 'when' }, `${t.time} h`, h('span', { class: 'hint' }, ` → llega ${t.arrival} h`)),
+    h('div', { class: 'who' }, t.passengerName, ' ', h('span', { class: 'hint' }, `· ${t.code}`)),
+    h('p', {}, h('span', { class: `pill ${pcls}` }, plabel), ' ', statusPill),
+    h('dl', {},
+      h('dt', {}, 'Buscar en'), h('dd', {}, t.origin),
+      h('dt', {}, 'Destino'), h('dd', {}, t.destination),
+      h('dt', {}, 'Duración'), h('dd', {}, `${durationLabel(t.durationMin)}${t.distanceKm ? ` · ${kmLabel(t.distanceKm)}` : ''}`),
+      h('dt', {}, 'Importe'), h('dd', {}, t.totalLabel),
+      h('dt', {}, 'Celular'), h('dd', {}, t.passengerPhoneLabel),
+      t.notes ? [h('dt', {}, 'Notas'), h('dd', {}, t.notes)] : null),
+    h('div', { class: 'btns' },
+      h('a', { class: 'btn', href: `tel:+${t.passengerPhone}` }, '📞 Llamar'),
+      h('a', { class: 'btn', href: mapsUrl(t), target: '_blank', rel: 'noopener' }, '🗺️ Ver en mapa'),
+      h('a', { class: 'btn', href: `https://wa.me/${t.passengerPhone}`, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
+      onChange && t.status !== 'cancelled' ? h('button', {
+        type: 'button', class: 'btn-danger',
+        onclick: async () => {
+          if (!confirm(`¿Cancelar el viaje de ${t.passengerName} (${t.time} h)? El horario queda libre.${t.paymentStatus === 'approved' ? ' Acordate de gestionar la devolución en Mercado Pago.' : ''}`)) return;
+          try { await api(`/api/chofer/viajes/${t.id}/cancelar`, { method: 'POST' }); onChange(); } catch (e) { alert(e.message); }
+        },
+      }, 'Cancelar') : null));
+}
+
+async function renderToday() {
+  frame('Hoy', h('p', {}, 'Cargando…'));
+  const d = await api('/api/chofer/hoy');
+  lastReview = d.reviewCount;
+  const list = d.trips.filter((t) => !d.next || t.id !== d.next.id);
+  frame(`Hoy, ${d.dateLabel}`,
+    d.reviewCount ? h('div', { class: 'notice warn' }, h('strong', {}, `Tenés ${d.reviewCount} ${d.reviewCount === 1 ? 'caso' : 'casos'} para revisar.`), h('button', { type: 'button', class: 'btn-small', onclick: () => setView('revisar') }, 'Ver')) : null,
+    d.next ? tripCard(d.next, { next: true, onChange: renderToday }) : h('div', { class: 'notice info' }, h('strong', {}, 'No hay viajes próximos.')),
+    h('h2', {}, d.trips.length ? `Viajes de hoy (${d.trips.length})` : 'No hay viajes hoy'),
+    list.map((t) => tripCard(t, { onChange: renderToday })));
+}
+
+async function renderAgenda() {
+  agendaDate = agendaDate || config.today;
+  const shift = (n) => {
+    const [y, m, dd] = agendaDate.split('-').map(Number);
+    agendaDate = new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
+    renderAgenda();
+  };
+  const input = h('input', { type: 'date', id: 'fecha', value: agendaDate, onchange: (e) => { if (e.target.value) { agendaDate = e.target.value; renderAgenda(); } } });
+  const content = h('div', { 'aria-live': 'polite' }, h('p', {}, 'Cargando…'));
+  frame('Agenda',
+    h('label', { for: 'fecha' }, 'Fecha'),
+    h('div', { class: 'datebar' },
+      h('button', { type: 'button', 'aria-label': 'Día anterior', onclick: () => shift(-1) }, '‹'),
+      input,
+      h('button', { type: 'button', 'aria-label': 'Día siguiente', onclick: () => shift(1) }, '›')),
+    content);
+  try {
+    const d = await api(`/api/chofer/agenda?date=${agendaDate}`);
+    fill(content,
+      h('h2', {}, longDate(d.date)),
+      d.blocks.length ? h('div', { class: 'notice warn' }, h('strong', {}, 'Bloqueos'), h('ul', {}, d.blocks.map((b) => h('li', {}, b.label, b.reason ? ` — ${b.reason}` : '')))) : null,
+      d.trips.length ? d.trips.map((t) => tripCard(t, { onChange: renderAgenda })) : h('p', {}, 'No hay viajes este día.'),
+    );
+  } catch (e) {
+    content.replaceChildren(errorBox(e));
+  }
+}
+
+// ───────── Cargar viaje telefónico ─────────
+function renderNewTrip() {
+  const f = { date: config.today, time: '09:00', paymentStatus: 'cash' };
+  let quote = null;
+  const out = h('div', { 'aria-live': 'polite' });
+  const quoteBox = h('div', { 'aria-live': 'polite' });
+  const inp = (id, label, attrs = {}) => [h('label', { for: id }, label), h('input', { id, ...attrs, oninput: (e) => { f[id] = e.target.value; } })];
+  const durationInput = h('input', { id: 'durationMin', type: 'number', min: '5', step: '5', inputmode: 'numeric', oninput: (e) => { f.durationMin = e.target.value; } });
+  const totalInput = h('input', { id: 'total', type: 'number', min: '0', step: '1', inputmode: 'numeric', oninput: (e) => { f.total = e.target.value; } });
+  let origin;
+  let dest;
+  const reset = () => { quote = null; quoteBox.replaceChildren(); };
+  origin = addressField({ id: 'origen', label: 'Origen (dónde lo buscás)', onPick: (p) => { f.origin = p; reset(); } });
+  dest = addressField({ id: 'destino', label: 'Destino', onPick: (p) => { f.dest = p; reset(); } });
+
+  async function calc() {
+    if (!f.origin || !f.dest) { (f.origin ? dest : origin).setError('Elegí la dirección de la lista.'); return; }
+    try {
+      const d = await api('/api/chofer/cotizar', { method: 'POST', body: { originId: f.origin.id, destinationId: f.dest.id, sessionToken: f.origin.session } });
+      quote = d.quote;
+      durationInput.value = quote.durationMin;
+      totalInput.value = quote.total;
+      f.durationMin = quote.durationMin;
+      f.total = quote.total;
+      quoteBox.replaceChildren(h('div', { class: 'notice ok' }, `${kmLabel(quote.distanceKm)} · ${durationLabel(quote.durationMin)} · ${money(quote.total)} (${money(quote.ratePerKm)}/km)`));
+    } catch (e) {
+      if (e.field === 'origin') origin.setError(e.message);
+      else if (e.field === 'destination') dest.setError(e.message);
+      else quoteBox.replaceChildren(errorBox(e));
+    }
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    out.replaceChildren();
+    try {
+      const body = {
+        date: f.date, time: f.time, name: f.name, phone: f.phone, notes: f.notes, paymentStatus: f.paymentStatus,
+        total: f.total, durationMin: Number(f.durationMin),
+        ...(quote ? { quoteId: quote.id } : { origin: f.origin?.text || $('#origen')?.value, destination: f.dest?.text || $('#destino')?.value }),
+      };
+      const t = await api('/api/chofer/viajes', { method: 'POST', body });
+      out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, h('strong', {}, `Viaje cargado (${t.code}).`), `${longDate(t.date)} a las ${t.time} h. Ya ocupa ese horario en la agenda.`));
+      out.scrollIntoView({ block: 'center' });
+    } catch (err) {
+      out.replaceChildren(errorBox(err));
+      out.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  frame('Cargar un viaje acordado por teléfono',
+    h('p', {}, 'Este viaje ocupa disponibilidad igual que una reserva web (más el margen entre viajes).'),
+    h('form', { class: 'card', onsubmit: submit, novalidate: true },
+      h('div', { class: 'grid2' },
+        h('div', {}, ...inp('date', 'Fecha', { type: 'date', value: f.date, required: true })),
+        h('div', {}, ...inp('time', 'Hora de salida', { type: 'time', value: f.time, step: '300', required: true }))),
+      ...inp('name', 'Nombre del pasajero', { type: 'text', required: true }),
+      ...inp('phone', 'Celular del pasajero', { type: 'tel', inputmode: 'tel', placeholder: '11 2345 6789', required: true }),
+      origin.el, dest.el,
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: calc }, 'Calcular distancia, duración y precio')),
+      quoteBox,
+      h('div', { class: 'grid2' },
+        h('div', {}, h('label', { for: 'durationMin' }, 'Duración (min)'), durationInput),
+        h('div', {}, h('label', { for: 'total' }, 'Importe ($)'), totalInput)),
+      h('fieldset', { style: null },
+        h('legend', { class: 'label' }, 'Pago'),
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'pago', value: 'cash', checked: true, onchange: () => { f.paymentStatus = 'cash'; } }), 'Se cobra en el viaje'),
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'pago', value: 'paid_offline', onchange: () => { f.paymentStatus = 'paid_offline'; } }), 'Ya está pagado')),
+      ...inp('notes', 'Notas (opcional)', { type: 'text' }),
+      out,
+      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Guardar viaje'))));
+}
+
+// ───────── Horarios y bloqueos ─────────
+const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+async function renderHours() {
+  frame('Horarios y bloqueos', h('p', {}, 'Cargando…'));
+  const [{ hours }, { blocks }] = await Promise.all([api('/api/chofer/horarios'), api('/api/chofer/bloqueos')]);
+  const byDay = DAYS.map((_, wd) => hours.filter((x) => x.weekday === wd).map((x) => ({ start: x.start, end: x.end })));
+  const hoursOut = h('div', { 'aria-live': 'polite' });
+  const daysBox = h('div', {});
+
+  function drawDays() {
+    daysBox.replaceChildren(...[1, 2, 3, 4, 5, 6, 0].map((wd) => h('div', { class: 'hours-day' },
+      h('h3', {}, DAYS[wd], byDay[wd].length ? '' : ' · no trabajo'),
+      byDay[wd].map((r, i) => h('div', { class: 'hours-row' },
+        h('input', { type: 'time', value: r.start, 'aria-label': `${DAYS[wd]}, desde`, onchange: (e) => { r.start = e.target.value; } }),
+        h('input', { type: 'time', value: r.end, 'aria-label': `${DAYS[wd]}, hasta`, onchange: (e) => { r.end = e.target.value; } }),
+        h('button', { type: 'button', class: 'btn-small', 'aria-label': `Quitar franja de ${DAYS[wd]}`, onclick: () => { byDay[wd].splice(i, 1); drawDays(); } }, 'Quitar'))),
+      h('button', { type: 'button', class: 'btn-small', onclick: () => { byDay[wd].push({ start: '08:00', end: '20:00' }); drawDays(); } }, byDay[wd].length ? '+ Otra franja' : '+ Trabajo este día'))));
+  }
+  drawDays();
+
+  async function saveHours() {
+    try {
+      await api('/api/chofer/horarios', { method: 'PUT', body: { hours: byDay.flatMap((rows, wd) => rows.map((r) => ({ weekday: wd, ...r }))) } });
+      hoursOut.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Horarios guardados.'));
+    } catch (e) { hoursOut.replaceChildren(errorBox(e)); }
+  }
+
+  const blk = { date: config.today, allDay: true, start: '13:00', end: '15:00' };
+  const blkOut = h('div', { 'aria-live': 'polite' });
+  const timeRow = h('div', { class: 'grid2', hidden: true },
+    h('div', {}, h('label', { for: 'b-start' }, 'Desde'), h('input', { id: 'b-start', type: 'time', value: blk.start, onchange: (e) => { blk.start = e.target.value; } })),
+    h('div', {}, h('label', { for: 'b-end' }, 'Hasta'), h('input', { id: 'b-end', type: 'time', value: blk.end, onchange: (e) => { blk.end = e.target.value; } })));
+  const untilRow = h('div', {}, h('label', { for: 'b-to' }, 'Hasta el día (opcional)'), h('input', { id: 'b-to', type: 'date', onchange: (e) => { blk.dateTo = e.target.value; } }));
+
+  async function addBlock(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/chofer/bloqueos', { method: 'POST', body: blk });
+      renderHours().then(() => {
+        $('#bloqueos-out')?.replaceChildren(h('div', { class: r.overlappingTrips ? 'notice warn' : 'notice ok', role: 'status' },
+          `Bloqueo agregado: ${r.block.label}.`, r.overlappingTrips ? ` Ojo: hay ${r.overlappingTrips} viaje(s) en esa franja; no se cancelan solos.` : ''));
+      });
+    } catch (err) { blkOut.replaceChildren(errorBox(err)); }
+  }
+
+  frame('Horarios y bloqueos',
+    h('section', { class: 'card' },
+      h('h2', {}, 'Días y horarios habituales'),
+      h('p', {}, 'Los pasajeros solo ven horarios de salida dentro de estas franjas, y el viaje tiene que terminar antes del cierre.'),
+      daysBox, hoursOut,
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn-primary', onclick: saveHours }, 'Guardar horarios'))),
+    h('section', { class: 'card' },
+      h('h2', {}, 'Bloquear un día o una franja'),
+      h('form', { onsubmit: addBlock, novalidate: true },
+        h('label', { for: 'b-date' }, 'Día'),
+        h('input', { id: 'b-date', type: 'date', value: blk.date, onchange: (e) => { blk.date = e.target.value; } }),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => { blk.allDay = e.target.checked; timeRow.hidden = blk.allDay; untilRow.hidden = !blk.allDay; } }), 'Todo el día'),
+        untilRow, timeRow,
+        h('label', { for: 'b-reason' }, 'Motivo (solo lo ves vos)'),
+        h('input', { id: 'b-reason', type: 'text', placeholder: 'Ej.: service del auto', oninput: (e) => { blk.reason = e.target.value; } }),
+        blkOut,
+        h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Bloquear')))),
+    h('section', { class: 'card' },
+      h('h2', {}, 'Bloqueos próximos'),
+      h('div', { id: 'bloqueos-out', 'aria-live': 'polite' }),
+      blocks.length ? h('ul', {}, blocks.map((b) => h('li', { class: 'msg' }, b.label, b.reason ? ` — ${b.reason}` : '', ' ',
+        h('button', { type: 'button', class: 'btn-small', onclick: async () => { await api(`/api/chofer/bloqueos/${b.id}`, { method: 'DELETE' }); renderHours(); } }, 'Quitar')))) : h('p', {}, 'No hay bloqueos.')));
+}
+
+// ───────── Ajustes ─────────
+async function renderSettings() {
+  frame('Tarifa y ajustes', h('p', {}, 'Cargando…'));
+  const s = await api('/api/chofer/ajustes');
+  const out = h('div', { 'aria-live': 'polite' });
+  const v = { ...s, driverPhone: s.driverPhone ? s.driverPhone.replace(/^549/, '') : '' };
+  const field = (id, label, hint, attrs) => [
+    h('label', { for: id }, label),
+    hint ? h('p', { class: 'hint' }, hint) : null,
+    h('input', { id, value: v[id] ?? '', ...attrs, oninput: (e) => { v[id] = e.target.value; } }),
+  ];
+  const INTEG = {
+    maps: { demo: 'Demostración (direcciones de ejemplo)', google: 'Google Maps' },
+    payments: { demo: 'Demostración (pagos simulados)', mercadopago_test: 'Mercado Pago · credenciales de prueba', mercadopago: 'Mercado Pago' },
+    messaging: { demo: 'Demostración (mensajes simulados)', whatsapp: 'WhatsApp Business' },
+  };
+
+  async function submit(e) {
+    e.preventDefault();
+    try {
+      await api('/api/chofer/ajustes', {
+        method: 'PUT',
+        body: {
+          businessName: v.businessName, businessPhone: v.businessPhone || null, driverPhone: v.driverPhone || null,
+          ratePerKm: Number(v.ratePerKm), marginMin: Number(v.marginMin), slotStepMin: Number(v.slotStepMin),
+          minNoticeMin: Number(v.minNoticeMin), holdMin: Number(v.holdMin), horizonDays: Number(v.horizonDays),
+        },
+      });
+      out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Ajustes guardados. La nueva tarifa se aplica a los viajes que se coticen desde ahora; los ya reservados mantienen su precio.'));
+    } catch (err) { out.replaceChildren(errorBox(err)); }
+    out.scrollIntoView({ block: 'center' });
+  }
+
+  frame('Tarifa y ajustes',
+    h('form', { class: 'card', onsubmit: submit, novalidate: true },
+      ...field('ratePerKm', 'Tarifa por kilómetro ($)', 'El precio de cada viaje es kilómetros × esta tarifa.', { type: 'number', min: '1', step: '1', inputmode: 'numeric' }),
+      ...field('marginMin', 'Margen entre viajes (minutos)', 'Tiempo libre que se reserva después de cada viaje para volver o prepararse.', { type: 'number', min: '0', step: '5', inputmode: 'numeric' }),
+      h('label', { for: 'slotStepMin' }, 'Cada cuánto se ofrecen horarios de salida'),
+      h('select', { id: 'slotStepMin', onchange: (e) => { v.slotStepMin = e.target.value; } },
+        [15, 20, 30, 60].map((n) => h('option', { value: n, selected: Number(v.slotStepMin) === n }, n === 60 ? 'Cada 1 hora' : `Cada ${n} minutos`))),
+      ...field('minNoticeMin', 'Anticipación mínima (minutos)', 'No se puede reservar un viaje que sale antes de este tiempo.', { type: 'number', min: '0', step: '15', inputmode: 'numeric' }),
+      ...field('holdMin', 'Tiempo para pagar (minutos)', 'Mientras el pasajero paga, el horario queda retenido este tiempo (entre 5 y 60).', { type: 'number', min: '5', max: '60', inputmode: 'numeric' }),
+      ...field('horizonDays', 'Días hacia adelante que se pueden reservar', null, { type: 'number', min: '1', max: '365', inputmode: 'numeric' }),
+      ...field('businessName', 'Nombre del servicio', 'Aparece arriba en la página de reservas y en los mensajes.', { type: 'text' }),
+      ...field('businessPhone', 'Teléfono de contacto para pasajeros (opcional)', null, { type: 'tel', inputmode: 'tel' }),
+      ...field('driverPhone', 'Tu celular para recibir avisos de viajes', 'Código de área sin 0 y número sin 15. Ej.: 11 2345 6789.', { type: 'tel', inputmode: 'tel' }),
+      out,
+      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Guardar ajustes'))),
+    h('section', { class: 'card' },
+      h('h2', {}, 'Conexiones'),
+      h('ul', {},
+        h('li', {}, 'Mapas: ', h('strong', {}, INTEG.maps[s.integrations.maps])),
+        h('li', {}, 'Pagos: ', h('strong', {}, INTEG.payments[s.integrations.payments])),
+        h('li', {}, 'Mensajes: ', h('strong', {}, INTEG.messaging[s.integrations.messaging])))));
+}
+
+// ───────── Revisar ─────────
+async function renderReview() {
+  frame('Para revisar', h('p', {}, 'Cargando…'));
+  const d = await api('/api/chofer/revisar');
+  lastReview = d.bookings.length + d.payments.length;
+  const resolve = (url) => async () => { await api(url, { method: 'POST' }); renderReview(); };
+  frame('Para revisar',
+    h('p', {}, 'Pagos aprobados que no pudieron confirmarse, pagos duplicados o con importe distinto. Resolvelos con el pasajero (otro horario o devolución desde Mercado Pago) y marcalos como resueltos.'),
+    !d.bookings.length && !d.payments.length ? h('div', { class: 'notice ok' }, 'No hay nada pendiente.') : null,
+    d.bookings.map((b) => h('div', {},
+      h('div', { class: 'notice err' }, h('strong', {}, b.reviewReason)),
+      tripCard(b),
+      h('button', { type: 'button', class: 'btn-block', onclick: resolve(`/api/chofer/revisar/reserva/${b.id}/resolver`) }, 'Marcar como resuelto'))),
+    d.payments.filter((p) => !d.bookings.some((b) => b.code === p.code && /ocupado/.test(p.reason))).map((p) => h('div', { class: 'card' },
+      h('p', {}, h('strong', {}, p.reason)),
+      h('p', {}, `Pago ${p.providerPaymentId} · ${money(p.amount)} · estado ${p.status}`),
+      p.code ? h('p', {}, `Reserva ${p.code} · ${p.passengerName} · ${p.passengerPhoneLabel}${p.when ? ` · ${p.when}` : ''}`) : null,
+      p.passengerPhone ? h('a', { class: 'btn', href: `tel:+${p.passengerPhone}` }, '📞 Llamar') : null, ' ',
+      h('button', { type: 'button', onclick: resolve(`/api/chofer/revisar/pago/${p.id}/resolver`) }, 'Marcar como resuelto'))));
+}
+
+// ───────── Mensajes ─────────
+async function renderMessages() {
+  frame('Mensajes', h('p', {}, 'Cargando…'));
+  const d = await api('/api/chofer/mensajes');
+  const ST = { sent: ['ok', 'Enviado'], failed: ['err', 'Falló'], pending: ['info', 'En cola'], sending: ['info', 'Enviando'] };
+  frame('Mensajes',
+    h('p', {}, d.channel === 'demo' ? 'Canal: demostración (los mensajes no salen; se muestran acá).' : 'Canal: WhatsApp Business.'),
+    d.messages.length ? null : h('p', {}, 'Todavía no hay mensajes.'),
+    d.messages.map((m) => {
+      const [cls, label] = ST[m.status] || ['info', m.status];
+      return h('div', { class: 'msg' },
+        h('p', {}, h('strong', {}, `${m.recipient === 'driver' ? 'Para vos' : 'Para el pasajero'} · ${m.code}`), ' ', h('span', { class: `pill ${cls}` }, label), m.toLabel ? ` · ${m.toLabel}` : ''),
+        h('pre', {}, m.body),
+        m.error ? h('p', { class: 'field-error' }, m.error) : null,
+        m.status === 'failed' ? h('button', {
+          type: 'button', class: 'btn-small',
+          onclick: async (e) => { e.currentTarget.disabled = true; await api(`/api/chofer/mensajes/${m.id}/reintentar`, { method: 'POST' }).catch(() => {}); renderMessages(); },
+        }, 'Reintentar envío') : null);
+    }));
+}
+
+// ───────── Login ─────────
+function renderLogin(demoPassword) {
+  const err = h('p', { class: 'field-error', id: 'pw-error', hidden: true });
+  const pw = h('input', { type: 'password', id: 'pw', autocomplete: 'current-password', 'aria-describedby': 'pw-error' });
+  main.replaceChildren(
+    h('h1', {}, 'Ingresar al panel'),
+    h('form', {
+      class: 'card',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api('/api/chofer/login', { method: 'POST', body: { password: pw.value } });
+          render();
+        } catch (ex) { err.hidden = false; err.textContent = ex.message; pw.setAttribute('aria-invalid', 'true'); pw.focus(); }
+      },
+    },
+    h('label', { for: 'pw' }, 'Contraseña'), pw, err,
+    demoPassword ? h('p', { class: 'hint' }, 'Demostración: la contraseña es demo1234') : null,
+    h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Ingresar'))),
+  );
+  pw.focus();
+}
+
+async function render() {
+  try {
+    const me = await api('/api/chofer/me');
+    if (!me.authenticated) return renderLogin(me.demoPassword);
+    const fn = { hoy: renderToday, agenda: renderAgenda, nuevo: renderNewTrip, horarios: renderHours, ajustes: renderSettings, revisar: renderReview, mensajes: renderMessages }[view] || renderToday;
+    await fn();
+  } catch (e) {
+    if (e.status === 401) return renderLogin();
+    main.replaceChildren(errorBox(e));
+  }
+}
+
+async function start() {
+  config = await api('/api/config');
+  document.title = `Panel del chofer · ${config.businessName}`;
+  $('#business-name').textContent = config.businessName;
+  const banner = demoBanner(config.demo);
+  if (banner) $('#banner').replaceChildren(banner);
+  render();
+}
+start();

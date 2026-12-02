@@ -1,0 +1,107 @@
+import express from 'express';
+import { getMonthCalendar, getDaySlots, expireHolds } from '../availability.js';
+import { getSettings } from '../settings.js';
+import {
+  AppError, createQuote, quoteView, checkQuoteFit, createBookingAndCheckout, retryPayment,
+  findBooking, bookingPublicView, reconcile, processPaymentId,
+} from '../bookings.js';
+import { PAYMENT_METHOD_LABELS } from '../payments/index.js';
+import { isValidDate, isValidTime, localParts, now } from '../time.js';
+
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+function validDateTime(date, time) {
+  if (!isValidDate(String(date || ''))) throw new AppError(400, 'date', 'Elegí un día del calendario.');
+  if (!isValidTime(String(time || ''))) throw new AppError(400, 'time', 'Elegí un horario.');
+}
+
+export function publicRoutes(deps) {
+  const { db, cfg, maps, payments } = deps;
+  const r = express.Router();
+
+  r.get('/api/config', wrap(async (req, res) => {
+    const s = await getSettings(db);
+    res.json({
+      businessName: s.business_name,
+      businessPhone: s.business_phone,
+      today: localParts(now()).date,
+      slotStepMin: s.slot_step_min,
+      holdMin: s.hold_min,
+      paymentMethods: cfg.paymentMethods.map((id) => ({ id, label: PAYMENT_METHOD_LABELS[id] || id })),
+      demo: cfg.demo,
+      appEnv: cfg.appEnv,
+    });
+  }));
+
+  r.get('/api/calendar', wrap(async (req, res) => {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(req.query.month || ''));
+    if (!m || +m[2] < 1 || +m[2] > 12) throw new AppError(400, 'month', 'Mes inválido');
+    res.json(await getMonthCalendar(db, +m[1], +m[2]));
+  }));
+
+  r.get('/api/slots', wrap(async (req, res) => {
+    const date = String(req.query.date || '');
+    if (!isValidDate(date)) throw new AppError(400, 'date', 'Fecha inválida');
+    res.json({ date, slots: await getDaySlots(db, date) });
+  }));
+
+  r.get('/api/places', wrap(async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 120);
+    if (q.length < 3) return res.json({ suggestions: [] });
+    const suggestions = await maps.autocomplete(q, String(req.query.session || '').slice(0, 64) || undefined);
+    res.json({ suggestions });
+  }));
+
+  r.post('/api/quote', wrap(async (req, res) => {
+    const { originId, destinationId, sessionToken, date, time } = req.body || {};
+    validDateTime(date, time);
+    const quote = await createQuote(deps, { originId, destinationId, sessionToken });
+    const settings = await getSettings(db);
+    const fit = await checkQuoteFit(deps, quote, date, time);
+    res.json({ quote: quoteView(quote, settings), fit });
+  }));
+
+  r.post('/api/bookings', wrap(async (req, res) => {
+    const { quoteId, date, time, name, phone, replace } = req.body || {};
+    validDateTime(date, time);
+    const { booking, checkout } = await createBookingAndCheckout(deps, { quoteId, date, time, name, phone, replace });
+    res.status(201).json({ code: booking.code, token: booking.access_token, holdExpiresAt: booking.hold_expires_at, checkoutUrl: checkout.redirectUrl });
+  }));
+
+  r.get('/api/bookings/:code', wrap(async (req, res) => {
+    await expireHolds(db);
+    let b = await findBooking(db, req.params.code, req.query.t);
+    if (await reconcile(deps, b)) b = await findBooking(db, req.params.code, req.query.t);
+    res.json(await bookingPublicView(deps, b));
+  }));
+
+  r.post('/api/bookings/:code/retry', wrap(async (req, res) => {
+    const { booking, checkout } = await retryPayment(deps, req.params.code, req.body?.t);
+    res.json({ code: booking.code, holdExpiresAt: booking.hold_expires_at, checkoutUrl: checkout.redirectUrl });
+  }));
+
+  // Notificación de Mercado Pago. Se valida la firma y luego se consulta el pago en la API:
+  // el estado, el importe, la moneda y la reserva asociada se verifican del lado del servidor.
+  r.post('/api/webhooks/mercadopago', wrap(async (req, res) => {
+    const v = payments.verifyWebhook({ headers: req.headers, query: req.query, body: req.body });
+    const log = (valid, result) => db.query(
+      'INSERT INTO webhook_events (provider, query, body, valid, result) VALUES ($1,$2,$3,$4,$5)',
+      [payments.name, req.query, req.body ?? null, valid, result],
+    ).catch(() => {});
+    if (!v.ok) {
+      await log(false, v.reason);
+      return res.status(v.ignored ? 200 : 401).json({ ok: false });
+    }
+    try {
+      const result = await processPaymentId(deps, v.paymentId);
+      await log(true, result.outcome);
+      res.json({ ok: true });
+    } catch (err) {
+      await log(true, `error: ${err.message}`);
+      // 500 → Mercado Pago reintenta la notificación más tarde.
+      res.status(err.status === 404 ? 200 : 500).json({ ok: false });
+    }
+  }));
+
+  return r;
+}
