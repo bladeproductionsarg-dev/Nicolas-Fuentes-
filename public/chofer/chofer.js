@@ -1,5 +1,5 @@
 // Panel privado del chofer.
-import { api, h, $, fill, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '/ui.js';
+import { api, h, $, fill, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '../ui.js';
 
 const main = $('#contenido');
 let config = null;
@@ -86,9 +86,19 @@ function tripCard(t, { next = false, onChange } = {}) {
       h('a', { class: 'btn', href: `https://wa.me/${t.passengerPhone}`, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
       onChange && t.status !== 'cancelled' ? h('button', {
         type: 'button', class: 'btn-danger',
-        onclick: async () => {
-          if (!confirm(`¿Cancelar el viaje de ${t.passengerName} (${t.time} h)? El horario queda libre.${t.paymentStatus === 'approved' ? ' Acordate de gestionar la devolución en Mercado Pago.' : ''}`)) return;
-          try { await api(`/api/chofer/viajes/${t.id}/cancelar`, { method: 'POST' }); onChange(); } catch (e) { alert(e.message); }
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          // Primer toque: pide confirmación en el mismo botón (sin ventanas emergentes).
+          if (!btn.dataset.armed) {
+            btn.dataset.armed = '1';
+            btn.textContent = 'Tocá otra vez para cancelar';
+            const note = h('p', { class: 'field-error span-all', role: 'status' },
+              `Se cancela el viaje y el horario queda libre.${t.paymentStatus === 'approved' ? ' La devolución se hace desde Mercado Pago.' : ''}`);
+            btn.parentElement.append(note);
+            return;
+          }
+          btn.disabled = true;
+          try { await api(`/api/chofer/viajes/${t.id}/cancelar`, { method: 'POST' }); onChange(); } catch (err) { btn.parentElement.append(errorBox(err)); }
         },
       }, 'Cancelar') : null));
 }
@@ -197,7 +207,7 @@ function renderNewTrip() {
       h('div', { class: 'grid2' },
         h('div', {}, h('label', { for: 'durationMin' }, 'Duración (min)'), durationInput),
         h('div', {}, h('label', { for: 'total' }, 'Importe ($)'), totalInput)),
-      h('fieldset', { style: null },
+      h('fieldset', {},
         h('legend', { class: 'label' }, 'Pago'),
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'pago', value: 'cash', checked: true, onchange: () => { f.paymentStatus = 'cash'; } }), 'Se cobra en el viaje'),
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'pago', value: 'paid_offline', onchange: () => { f.paymentStatus = 'paid_offline'; } }), 'Ya está pagado')),

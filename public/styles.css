@@ -207,3 +207,4 @@ legend.label { margin-top: 0; }
 .cal-head h3 { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 .cal-nav { flex: none; }
 main, .card, .summary dd, .picked .txt, .trip dd { overflow-wrap: anywhere; }
+.span-all { grid-column: 1 / -1; }

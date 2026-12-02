@@ -1,6 +1,6 @@
 // Simulador del checkout. Cada botón crea un pago de prueba y dispara el mismo procesamiento
 // del lado del servidor que usaría una notificación real de Mercado Pago.
-import { api, h, $ } from '/ui.js';
+import { api, h, $ } from '../ui.js';
 
 const main = $('#contenido');
 const id = location.pathname.split('/').pop();

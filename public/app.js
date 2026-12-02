@@ -362,7 +362,7 @@ function renderReview() {
       h('label', { for: 'cel' }, 'Celular'),
       h('p', { class: 'hint', id: 'cel-hint' }, 'Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789. Te avisamos por WhatsApp.'),
       phone, phoneErr,
-      h('h3', { style: null }, 'Pago'),
+      h('h3', {}, 'Pago'),
       h('p', {}, methods.length === 1 ? `Pagás con ${methods[0].label}.` : 'Medios de pago disponibles:'),
       methods.length > 1 ? h('ul', {}, methods.map((m) => h('li', {}, m.label))) : null,
       h('div', { class: 'notice info' }, `Al tocar el botón guardamos tu horario durante ${config.holdMin} minutos mientras pagás. La reserva queda confirmada cuando se acredita el pago.`),

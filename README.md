@@ -116,6 +116,10 @@ BASE_URL=http://localhost:3000 python test/e2e/teclado_y_zoom.py
 - `pago_horario_ocupado_pasajero`: «Recibimos tu pago de {{4}} (código {{1}}), pero el horario del {{2}} a las {{3}} h ya fue tomado. Nos vamos a comunicar para ofrecerte otro horario o devolverte el dinero.»
 - `pago_horario_ocupado_chofer`: «Pago aprobado con horario ocupado. Código: {{1}}. Fecha: {{2}} {{3}} h. Importe: {{4}}. Pasajero: {{5}} (+{{6}}). Coordiná otro horario o la devolución.»
 
+## Vista previa sin servidor
+
+`node preview/build.mjs` genera `preview/dist/vista-previa.html`: la misma interfaz en un solo archivo, con un servidor simulado en el navegador (datos de ejemplo en memoria). Sirve para mostrarle el recorrido al cliente desde el celular sin desplegar nada. No reemplaza al servidor real: no guarda datos ni cobra.
+
 ## Despliegue
 
 `render.yaml` define la app y la base en [Render](https://render.com) (Nuevo → *Blueprint* → este repositorio). Cada pull request genera una **vista previa** en modo demo con su propia base, ideal para abrir desde el celular. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
