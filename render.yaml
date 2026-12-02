@@ -9,7 +9,7 @@ services:
   - type: web
     name: reservas-viajes
     runtime: node
-    plan: starter
+    plan: free  # para producción conviene "starter" (no se duerme)
     region: oregon
     buildCommand: npm install --omit=dev
     startCommand: npm start
@@ -47,6 +47,6 @@ services:
 
 databases:
   - name: reservas-db
-    plan: basic-256mb
+    plan: free  # la base gratuita de Render vence a los 30 días; para producción usar "basic-256mb"
     region: oregon
     postgresMajorVersion: "16"
