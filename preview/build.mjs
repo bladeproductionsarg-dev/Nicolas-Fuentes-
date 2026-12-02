@@ -24,7 +24,8 @@ const pages = {
 };
 const router = await bundle('preview/router.js', { platform: 'browser' });
 const css = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8')
-  .replace(/url\("\/fonts\/([\w-]+\.woff2)"\)/g, (_, f) => `url("data:font/woff2;base64,${fs.readFileSync(path.join(root, 'public/fonts', f)).toString('base64')}")`);
+  // Las fuentes se incrustan para que la vista previa no dependa de ningún servidor externo.
+  .replace(/url\("https:\/\/cdn\.jsdelivr\.net\/npm\/@fontsource\/ibm-plex-sans@[\d.]+\/files\/([\w-]+\.woff2)"\)/g, (_, f) => `url("data:font/woff2;base64,${fs.readFileSync(path.join(root, 'node_modules/@fontsource/ibm-plex-sans/files', f)).toString('base64')}")`);
 const logo = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8').match(/<svg class="logo"[\s\S]*?<\/svg>/)[0];
 
 const html = `<!DOCTYPE html>

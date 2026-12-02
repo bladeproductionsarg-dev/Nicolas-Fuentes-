@@ -30,7 +30,7 @@ export function createApp({ db, cfg, maps, payments, messenger }) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });

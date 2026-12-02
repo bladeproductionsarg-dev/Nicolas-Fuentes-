@@ -124,7 +124,7 @@ BASE_URL=http://localhost:3000 python test/e2e/teclado_y_zoom.py
 
 `render.yaml` define la app y la base en [Render](https://render.com) (Nuevo → *Blueprint* → este repositorio). Cada pull request genera una **vista previa** en modo demo con su propia base, ideal para abrir desde el celular. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
 
-Funciona en cualquier servicio con Node 20+ y PostgreSQL 13+ (Railway, Fly.io, un VPS…): `npm ci --omit=dev && npm start`. Las migraciones se aplican solas al arrancar.
+Funciona en cualquier servicio con Node 20+ y PostgreSQL 13+ (Railway, Fly.io, un VPS…): `npm install --omit=dev && npm start`. Las migraciones se aplican solas al arrancar.
 
 ## Datos que faltan para producción
 

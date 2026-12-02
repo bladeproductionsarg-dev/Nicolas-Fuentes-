@@ -11,7 +11,7 @@ services:
     runtime: node
     plan: starter
     region: oregon
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm install --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:

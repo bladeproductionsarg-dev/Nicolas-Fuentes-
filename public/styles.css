@@ -1,12 +1,12 @@
 /*
   Identidad sobria y corporativa: blanco, grises y grafito; un solo acento azul acero.
-  Tipografía IBM Plex Sans (OFL, servida localmente). Pensada para personas mayores:
+  Tipografía IBM Plex Sans (licencia OFL, desde jsDelivr; si no carga, usa la del sistema). Pensada para personas mayores:
   cuerpo de 17 px, contraste AA o superior, objetivos táctiles de 48 px, foco visible.
   Movimiento: solo como respuesta a una acción (cambio de paso, de mes, selección, confirmación).
 */
-@font-face { font-family: "Plex"; src: url("/fonts/plex-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("/fonts/plex-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("/fonts/plex-600.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/files/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/files/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/files/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
 
 :root {
   --paper: #ffffff;
