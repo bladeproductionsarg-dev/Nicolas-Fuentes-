@@ -56,7 +56,9 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
   app.use('/vendor/leaflet', express.static(path.join(here, '..', 'node_modules', 'leaflet', 'dist'), { maxAge: '7d' }));
   // Fuentes e íconos casi nunca cambian: el celular los guarda una semana y no los vuelve a pedir.
   app.use('/fonts', express.static(path.join(publicDir, 'fonts'), { maxAge: '30d', immutable: true }));
-  app.use(express.static(publicDir, { index: 'index.html', extensions: ['html'], maxAge: '5m' }));
+  // Páginas, scripts y estilos: el navegador pregunta siempre si cambiaron (si no, responde 304 sin bajar nada).
+  // Así una versión nueva se ve al instante, sin tener que borrar la caché.
+  app.use(express.static(publicDir, { index: 'index.html', extensions: ['html'], maxAge: 0, setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
   app.get('/reserva/:code', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
   app.get(['/chofer', '/chofer/*'], (req, res) => res.sendFile(path.join(publicDir, 'chofer', 'index.html')));
 
