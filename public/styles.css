@@ -284,3 +284,12 @@ main, .card { overflow-wrap: anywhere; }
 .push-card .push-title { font-size: 1.0625rem; }
 .push-card p:last-of-type { margin-bottom: .75rem; }
 .btns-inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+/* Mapa del recorrido */
+.route-map { height: 15rem; border-radius: var(--r-lg); border: 1px solid var(--line); overflow: hidden; margin-bottom: 1rem; box-shadow: var(--shadow); background: #e9ebee; animation: fade-in 320ms var(--ease); }
+.route-map[hidden] { display: none; }
+.leaflet-tooltip.map-label { background: var(--ink); color: #fff; border: none; border-radius: 6px; font: 500 .8125rem/1.2 "Plex", system-ui, sans-serif; padding: .25rem .5rem; box-shadow: var(--shadow); }
+.leaflet-tooltip.map-label-dest { background: var(--accent); }
+.leaflet-tooltip-top.map-label::before { border-top-color: var(--ink); }
+.leaflet-tooltip-top.map-label-dest::before { border-top-color: var(--accent); }
+.leaflet-container { font-family: "Plex", system-ui, sans-serif; }

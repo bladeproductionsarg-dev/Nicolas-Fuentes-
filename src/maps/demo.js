@@ -64,7 +64,7 @@ export function createDemoMaps() {
       if (straight < 0.05) return { ok: false, code: 'same_place' };
       const km = straight * (straight < 30 ? 1.35 : 1.15);
       const speed = km < 15 ? 25 : km < 60 ? 45 : 85; // km/h promedio estimado
-      return { ok: true, distanceMeters: Math.round(km * 1000), durationSeconds: Math.round((km / speed) * 3600) + 5 * 60 };
+      return { ok: true, distanceMeters: Math.round(km * 1000), durationSeconds: Math.round((km / speed) * 3600) + 5 * 60, path: [[origin.lat, origin.lng], [dest.lat, dest.lng]] };
     },
   };
 }

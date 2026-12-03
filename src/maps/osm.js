@@ -1,0 +1,131 @@
+// Proveedor de mapas GRATUITO, sin claves:
+// - Georef (Gobierno de Argentina) para direcciones con altura: devuelve solo alturas que existen
+//   en esa calle, con su localidad, y las ubica en el mapa.
+// - Photon (OpenStreetMap) para lugares sin número: hospitales, aeropuertos, terminales…
+// - OSRM (OpenStreetMap) para la distancia y la duración en auto por calles.
+// Los identificadores que se mandan al navegador van firmados, para que nadie pueda cambiar
+// las coordenadas y abaratar un viaje.
+import crypto from 'node:crypto';
+
+const GEOREF = 'https://apis.datos.gob.ar/georef/api/v2.0/direcciones';
+const PHOTON = 'https://photon.komoot.io/api/';
+const OSRM = 'https://router.project-osrm.org/route/v1/driving';
+const UA = 'reservas-viajes/1.0 (https://github.com/bladeproductionsarg-dev/Nicolas-Fuentes-)';
+
+const titleCase = (s) => String(s || '').toLowerCase().replace(/(^|[\s(/-])([a-záéíóúñü])/g, (m, a, b) => a + b.toUpperCase());
+
+export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat: -34.61, lng: -58.44 }, fetchImpl = fetch }) {
+  const sign = (payload) => crypto.createHmac('sha256', `places:${secret}`).update(payload).digest('base64url').slice(0, 22);
+
+  function makeId(place) {
+    const payload = Buffer.from(JSON.stringify({ l: place.label, a: +place.lat.toFixed(6), o: +place.lng.toFixed(6), p: place.precise ? 1 : 0 })).toString('base64url');
+    return `p.${payload}.${sign(payload)}`;
+  }
+  function readId(id) {
+    const [kind, payload, sig] = String(id || '').split('.');
+    if (kind !== 'p' || !payload || !sig) return null;
+    const expected = sign(payload);
+    if (expected.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) return null;
+    try {
+      const d = JSON.parse(Buffer.from(payload, 'base64url').toString());
+      return { label: d.l, lat: d.a, lng: d.o, precise: d.p === 1 };
+    } catch {
+      return null;
+    }
+  }
+
+  async function getJson(url) {
+    const res = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function georef(query) {
+    // "San Martín 100, Morón" → dirección + localidad
+    const [street, ...rest] = query.split(',');
+    if (!/\d/.test(street)) return [];
+    const localidad = rest.join(' ').trim();
+    const lists = await Promise.all(provinces.map((prov) => {
+      const q = new URLSearchParams({ direccion: street.trim(), provincia: prov, max: '10', aplanar: 'true', campos: 'completo' });
+      if (localidad.length >= 3) q.set('localidad', localidad);
+      return getJson(`${GEOREF}?${q}`).then((d) => d.direcciones || []).catch(() => []);
+    }));
+    const flat = (d) => ({
+      lat: d.ubicacion_lat ?? d.ubicacion?.lat,
+      lon: d.ubicacion_lon ?? d.ubicacion?.lon,
+      calle_nombre: d.calle_nombre ?? d.calle?.nombre,
+      altura_valor: d.altura_valor ?? d.altura?.valor,
+      localidad_nombre: d.localidad_nombre ?? d.localidad?.nombre,
+      localidad_censal_nombre: d.localidad_censal_nombre ?? d.localidad_censal?.nombre,
+      departamento_nombre: d.departamento_nombre ?? d.departamento?.nombre,
+      provincia_id: d.provincia_id ?? d.provincia?.id,
+    });
+    return lists.flat().map(flat)
+      // Sin coordenadas = esa altura no existe en esa calle de esa localidad: se descarta.
+      .filter((d) => Number.isFinite(d.lat) && Number.isFinite(d.lon) && d.calle_nombre && d.altura_valor)
+      .map((d) => {
+        const calle = titleCase(d.calle_nombre).replace(/^Av /, 'Av. ').replace(/^Pje /, 'Pje. ');
+        const altura = d.altura_valor;
+        const loc = d.localidad_nombre || d.localidad_censal_nombre || d.departamento_nombre;
+        const zona = d.provincia_id === '02' ? `${titleCase(loc)}, CABA` : [titleCase(loc), d.departamento_nombre && d.departamento_nombre !== loc ? titleCase(d.departamento_nombre) : null, 'Buenos Aires'].filter(Boolean).join(', ');
+        return { main: `${calle} ${altura}`, secondary: zona, lat: d.lat, lng: d.lon, precise: true };
+      });
+  }
+
+  async function photon(query) {
+    const q = new URLSearchParams({ q: query, limit: '8', lat: String(center.lat), lon: String(center.lng), bbox: '-73.6,-55.1,-53.6,-21.7' });
+    const data = await getJson(`${PHOTON}?${q}`).catch(() => ({ features: [] }));
+    return (data.features || [])
+      .filter((f) => f.properties?.countrycode === 'AR' && f.geometry?.coordinates)
+      .map((f) => {
+        const p = f.properties;
+        const [lng, lat] = f.geometry.coordinates;
+        const isStreet = p.osm_key === 'highway' || ['street', 'city', 'district', 'locality', 'county', 'state', 'country', 'postcode'].includes(p.type);
+        const streetLine = p.street ? `${p.street}${p.housenumber ? ` ${p.housenumber}` : ''}` : null;
+        const town = p.city || p.district || p.locality || p.county;
+        const main = p.housenumber && !p.name ? streetLine : p.name || streetLine;
+        const secondary = [p.name && streetLine ? streetLine : null, town, p.state].filter(Boolean).join(', ');
+        return { main, secondary, lat, lng, precise: Boolean(p.housenumber) || !isStreet };
+      })
+      .filter((x) => x.main);
+  }
+
+  return {
+    name: 'osm',
+    async autocomplete(query) {
+      const q = query.trim();
+      const [a, b] = await Promise.all([georef(q), /\d/.test(q.split(',')[0]) ? Promise.resolve([]) : photon(q)]);
+      const seen = new Set();
+      const out = [];
+      for (const x of [...a, ...b]) {
+        const key = `${x.main}|${x.secondary}`.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ id: makeId({ label: `${x.main}, ${x.secondary}`, lat: x.lat, lng: x.lng, precise: x.precise }), main: x.main, secondary: x.secondary });
+        if (out.length === 6) break;
+      }
+      return out;
+    },
+    async resolve(id) {
+      const p = readId(id);
+      if (!p) return { ok: false, code: 'not_found' };
+      if (!p.precise) return { ok: false, code: 'not_precise' };
+      return { ok: true, place: { id, label: p.label, lat: p.lat, lng: p.lng } };
+    },
+    async route(origin, dest) {
+      if (Math.abs(origin.lat - dest.lat) < 1e-4 && Math.abs(origin.lng - dest.lng) < 1e-4) return { ok: false, code: 'same_place' };
+      let data;
+      try {
+        data = await getJson(`${OSRM}/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?overview=simplified&geometries=geojson&alternatives=false`);
+      } catch {
+        return { ok: false, code: 'no_route' };
+      }
+      const r = data.routes?.[0];
+      if (data.code !== 'Ok' || !r) return { ok: false, code: 'no_route' };
+      const coords = r.geometry?.coordinates || [];
+      const step = Math.max(1, Math.ceil(coords.length / 300));
+      const path = coords.filter((_, i) => i % step === 0 || i === coords.length - 1).map(([lng, lat]) => [+lat.toFixed(5), +lng.toFixed(5)]);
+      return { ok: true, distanceMeters: Math.round(r.distance), durationSeconds: Math.round(r.duration), path };
+    },
+  };
+}

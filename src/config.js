@@ -20,7 +20,10 @@ export function loadConfig(overrides = {}) {
     paymentMethods: env('PAYMENT_METHODS', 'mercadopago').split(',').map((s) => s.trim()).filter(Boolean),
 
     maps: {
-      provider: env('MAPS_PROVIDER', env('GOOGLE_MAPS_API_KEY') ? 'google' : 'demo'),
+      // google (con clave) · osm (gratis: Georef + OpenStreetMap) · demo (direcciones de ejemplo)
+      provider: env('MAPS_PROVIDER', env('GOOGLE_MAPS_API_KEY') ? 'google' : 'osm'),
+      // Provincias donde se buscan direcciones (ids de Georef: 02 = CABA, 06 = Buenos Aires).
+      provinces: env('SERVICE_PROVINCES', '02,06').split(',').map((x) => x.trim()).filter(Boolean),
       googleApiKey: env('GOOGLE_MAPS_API_KEY'),
     },
     mercadopago: {
@@ -68,7 +71,7 @@ export function validateConfig(cfg) {
     if (!cfg.sessionSecret || cfg.sessionSecret.length < 32) problems.push('SESSION_SECRET (32+ caracteres)');
     if (!cfg.driverPassword || cfg.driverPassword.length < 10) problems.push('DRIVER_PASSWORD (10+ caracteres)');
     if (!/^https:\/\//.test(cfg.publicUrl)) problems.push('PUBLIC_URL (https://…)');
-    if (cfg.demo.maps) problems.push('GOOGLE_MAPS_API_KEY');
+    if (cfg.demo.maps) problems.push('MAPS_PROVIDER (osm o google)');
     if (cfg.demo.payments) problems.push('MP_CLIENT_ID y MP_CLIENT_SECRET (o MP_ACCESS_TOKEN)');
     if (cfg.demo.messaging) problems.push('WHATSAPP_TOKEN y WHATSAPP_PHONE_NUMBER_ID');
   }

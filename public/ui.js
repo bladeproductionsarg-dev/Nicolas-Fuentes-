@@ -233,3 +233,87 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
     get value() { return picked; },
   };
 }
+
+// ───────── Mapa del recorrido (Leaflet + OpenStreetMap, cargado solo cuando hace falta) ─────────
+let leafletLoading = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (window.__pages) return Promise.resolve(null); // vista previa sin servidor: sin mapa
+  leafletLoading ||= new Promise((resolve) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = '/vendor/leaflet/leaflet.css';
+    document.head.append(css);
+    const js = document.createElement('script');
+    js.src = '/vendor/leaflet/leaflet.js';
+    js.onload = () => resolve(window.L || null);
+    js.onerror = () => resolve(null);
+    document.head.append(js);
+  });
+  return leafletLoading;
+}
+
+/** Mapa con el punto de partida, el destino y el recorrido por calles. */
+export function routeMap(el) {
+  let map = null;
+  let L = null;
+  const points = { origin: null, dest: null };
+  const layers = { origin: null, dest: null, path: null };
+  let pathData = null;
+  const STYLE = {
+    origin: { radius: 9, color: '#ffffff', weight: 3, fillColor: '#26313d', fillOpacity: 1 },
+    dest: { radius: 9, color: '#ffffff', weight: 3, fillColor: '#3b5b7a', fillOpacity: 1 },
+  };
+
+  async function ensure() {
+    if (map) return map;
+    L = await loadLeaflet();
+    if (!L) return null;
+    el.hidden = false;
+    map = L.map(el, { zoomControl: true, attributionControl: true, scrollWheelZoom: false, dragging: !L.Browser.mobile, tap: false, keyboard: false });
+    map.attributionControl.setPrefix('Leaflet');
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    map.setView([-34.61, -58.44], 11);
+    return map;
+  }
+
+  function fit() {
+    if (!map) return;
+    const pts = [points.origin, points.dest].filter(Boolean);
+    if (pathData?.length > 1) map.fitBounds(L.latLngBounds(pathData), { padding: [28, 28], animate: true });
+    else if (pts.length === 2) map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], animate: true });
+    else if (pts.length === 1) map.setView(pts[0], 15, { animate: true });
+  }
+
+  function describe() {
+    const parts = [];
+    if (points.origin) parts.push('punto de partida marcado');
+    if (points.dest) parts.push('destino marcado');
+    if (pathData) parts.push('con el recorrido por calles');
+    el.setAttribute('aria-label', `Mapa del recorrido: ${parts.join(', ') || 'sin direcciones'}`);
+  }
+
+  return {
+    async setPoint(which, latlng, label) {
+      points[which] = latlng || null;
+      if (!latlng && !map) return;
+      if (!(await ensure())) return;
+      if (layers[which]) { layers[which].remove(); layers[which] = null; }
+      if (latlng) {
+        layers[which] = L.circleMarker(latlng, STYLE[which]).addTo(map)
+          .bindTooltip(label || '', { permanent: true, direction: 'top', offset: [0, -10], className: `map-label map-label-${which}` });
+      }
+      fit();
+      describe();
+    },
+    async setPath(path) {
+      pathData = Array.isArray(path) && path.length > 1 ? path : null;
+      if (!map && !pathData) return;
+      if (!(await ensure())) return;
+      if (layers.path) { layers.path.remove(); layers.path = null; }
+      if (pathData) layers.path = L.polyline(pathData, { color: '#26313d', weight: 5, opacity: 0.85, lineCap: 'round' }).addTo(map);
+      fit();
+      describe();
+    },
+  };
+}

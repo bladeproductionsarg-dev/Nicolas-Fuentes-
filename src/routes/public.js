@@ -56,6 +56,14 @@ export function publicRoutes(deps) {
     res.json({ suggestions });
   }));
 
+  // Ubicación de una sugerencia elegida (para marcarla en el mapa antes de calcular).
+  r.get('/api/places/resolve', wrap(async (req, res) => {
+    const r2 = await maps.resolve(String(req.query.id || ''), String(req.query.session || '') || undefined);
+    if (!r2.ok && r2.code === 'not_precise') throw new AppError(422, 'not_precise', 'A esa dirección le falta la altura (el número de la calle). Escribí calle y número y elegila de la lista.');
+    if (!r2.ok) throw new AppError(404, 'not_found', 'No encontramos esa dirección. Elegila de nuevo de la lista.');
+    res.json({ place: { label: r2.place.label, lat: r2.place.lat, lng: r2.place.lng } });
+  }));
+
   r.post('/api/quote', wrap(async (req, res) => {
     const { originId, destinationId, sessionToken, date, time } = req.body || {};
     validDateTime(date, time);

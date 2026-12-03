@@ -1,5 +1,5 @@
 // Página del pasajero: elegir día y hora → recorrido → revisar y pagar → estado de la reserva.
-import { api, h, $, fill, animate, icon, checkIcon, money, kmLabel, durationLabel, longDate, monthName, addressField, demoBanner } from './ui.js';
+import { api, h, $, fill, animate, icon, checkIcon, routeMap, money, kmLabel, durationLabel, longDate, monthName, addressField, demoBanner } from './ui.js';
 
 const KEY = 'reserva-v1';
 const main = $('#contenido');
@@ -222,13 +222,30 @@ function renderRoute({ autoCalc = false } = {}) {
   const result = h('section', { 'aria-live': 'polite', id: 'resultado' });
   const actions = h('div', { class: 'actions' });
 
+  const mapBox = h('div', { class: 'route-map', hidden: true, role: 'img', 'aria-label': 'Mapa del recorrido' });
+  const map = routeMap(mapBox);
+
+  // Al elegir una dirección se marca en el mapa para que la persona confirme que es esa.
+  async function locate(which, field, p) {
+    if (!p) { map.setPoint(which, null); return; }
+    try {
+      const { place } = await api(`/api/places/resolve?id=${encodeURIComponent(p.id)}`);
+      if (state[which]?.id !== p.id) return;
+      state[which].point = [place.lat, place.lng];
+      save();
+      map.setPoint(which, state[which].point, which === 'origin' ? 'Te buscamos acá' : 'Destino');
+    } catch (e) {
+      field.setError(e.message);
+    }
+  }
+
   const origin = addressField({
     id: 'origen', label: '¿Dónde te buscamos?', value: state.origin,
-    onPick: (p) => { state.origin = p; clearQuote(); },
+    onPick: (p) => { state.origin = p; clearQuote(); locate('origin', origin, p); },
   });
   const dest = addressField({
     id: 'destino', label: '¿A dónde vas?', value: state.dest,
-    onPick: (p) => { state.dest = p; clearQuote(); },
+    onPick: (p) => { state.dest = p; clearQuote(); locate('dest', dest, p); },
   });
 
   function clearQuote() {
@@ -236,6 +253,7 @@ function renderRoute({ autoCalc = false } = {}) {
     state.fit = null;
     save();
     result.replaceChildren();
+    map.setPath(null);
     drawActions();
   }
 
@@ -265,6 +283,8 @@ function renderRoute({ autoCalc = false } = {}) {
       });
       state.quote = data.quote;
       state.fit = data.fit;
+      if (state.origin) state.origin.point = data.quote.originPoint;
+      if (state.dest) state.dest.point = data.quote.destinationPoint;
       save();
       drawResult();
     } catch (e) {
@@ -279,6 +299,9 @@ function renderRoute({ autoCalc = false } = {}) {
   function drawResult() {
     const q = state.quote;
     const f = state.fit;
+    map.setPoint('origin', q.originPoint, 'Te buscamos acá');
+    map.setPoint('dest', q.destinationPoint, 'Destino');
+    map.setPath(q.path);
     const nodes = [
       h('div', { class: 'card reveal' },
         h('h3', {}, 'Tu viaje'),
@@ -314,9 +337,12 @@ function renderRoute({ autoCalc = false } = {}) {
     h('h2', { 'data-focus': true }, 'Indicá el recorrido'),
     whenChip(() => go('dia')),
     h('div', { class: 'card' }, origin.el, dest.el),
+    mapBox,
     result,
     actions,
   );
+  if (state.origin?.point) map.setPoint('origin', state.origin.point, 'Te buscamos acá');
+  if (state.dest?.point) map.setPoint('dest', state.dest.point, 'Destino');
   if (state.quote && state.fit) drawResult();
   drawActions();
   if (autoCalc) calc();

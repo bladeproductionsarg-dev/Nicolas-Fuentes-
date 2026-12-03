@@ -37,7 +37,7 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
@@ -51,6 +51,8 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
     app.get('/demo/pago/:id', (req, res) => res.sendFile(path.join(publicDir, 'demo', 'pago.html')));
   }
 
+  // Leaflet (mapa) servido desde el propio sitio.
+  app.use('/vendor/leaflet', express.static(path.join(here, '..', 'node_modules', 'leaflet', 'dist'), { maxAge: '7d' }));
   app.use(express.static(publicDir, { index: 'index.html', extensions: ['html'], maxAge: '5m' }));
   app.get('/reserva/:code', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
   app.get(['/chofer', '/chofer/*'], (req, res) => res.sendFile(path.join(publicDir, 'chofer', 'index.html')));

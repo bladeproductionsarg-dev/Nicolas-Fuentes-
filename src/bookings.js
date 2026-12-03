@@ -75,7 +75,8 @@ export async function createQuote({ db, maps }, { originId, destinationId, sessi
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
     [o.place.label, o.place.lat, o.place.lng, d.place.label, d.place.lat, d.place.lng, km, durationMin, rate, total, maps.name, addMinutes(clockNow(), 45)],
   );
-  return rows[0];
+  // El trazado del recorrido no se guarda: solo se usa para dibujarlo en el mapa.
+  return { ...rows[0], path: route.path || null };
 }
 
 export function quoteView(q, settings) {
@@ -90,6 +91,9 @@ export function quoteView(q, settings) {
     totalLabel: formatArs(q.total_ars),
     rateLabel: formatArs(q.rate_per_km),
     marginMin: settings.margin_min,
+    originPoint: [q.origin_lat, q.origin_lng],
+    destinationPoint: [q.dest_lat, q.dest_lng],
+    path: q.path || null,
   };
 }
 

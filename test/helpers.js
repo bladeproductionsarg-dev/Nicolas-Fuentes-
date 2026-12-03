@@ -25,7 +25,7 @@ export async function startEnv({ cfgOverrides = {}, payments, mpFetch, messenger
   // Miércoles 2 de diciembre de 2026, 12:00 hora argentina.
   setNow('2026-12-02T15:00:00Z');
 
-  const cfg = loadConfig({ databaseUrl: 'x', appEnv: 'demo', publicUrl: 'http://localhost', sessionSecret: 'test-secret', driverPassword: 'demo1234', ...cfgOverrides });
+  const cfg = loadConfig({ databaseUrl: 'x', maps: { provider: 'demo' }, appEnv: 'demo', publicUrl: 'http://localhost', sessionSecret: 'test-secret', driverPassword: 'demo1234', ...cfgOverrides });
   cfg.demo = { maps: true, payments: !payments, messaging: !messenger, any: true };
   const push = pushSend ? createPush(db, cfg, { sendImpl: pushSend }) : undefined;
   const app = createApp({ db, cfg, mpFactory: payments, mpFetch, messenger, maps, push });
