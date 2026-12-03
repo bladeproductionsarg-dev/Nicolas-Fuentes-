@@ -35,7 +35,8 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'same-origin');
+    // Los mosaicos de OpenStreetMap exigen saber desde qué sitio se piden (solo el dominio, sin la ruta).
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
