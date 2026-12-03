@@ -209,6 +209,37 @@ export function driverRoutes(deps, auth) {
     }
   }));
 
+  // Base de salida: desde dónde sale Nicolás al empezar la jornada (para el primer viaje del día).
+  r.put('/api/chofer/base', wrap(async (req, res) => {
+    const id = String(req.body?.placeId || '');
+    const r2 = await deps.maps.resolve(id, String(req.body?.session || '') || undefined);
+    if (!r2.ok) throw new AppError(422, 'base', 'Elegí la dirección de la lista de sugerencias, con calle y número.', { field: 'base' });
+    await db.query('UPDATE settings SET base_label = $1, base_lat = $2, base_lng = $3, updated_at = now() WHERE id = 1', [r2.place.label, r2.place.lat, r2.place.lng]);
+    res.json(settingsView(await getSettings(db), cfg));
+  }));
+
+  // Ejemplos de Ituzaingó con tiempos de prueba (solo fuera de producción).
+  r.post('/api/chofer/ejemplos', wrap(async (req, res) => {
+    if (cfg.appEnv === 'production') throw new AppError(400, 'not_allowed', 'Los ejemplos no están disponibles en producción.');
+    const { date, set } = req.body || {};
+    if (!isValidDate(String(date || ''))) throw new AppError(400, 'date', 'Elegí el día para cargar el ejemplo.');
+    const trips = [['08:00', 'ana', 'muni', 'Ejemplo · Ana']];
+    if (set === 'siguiente') trips.push(['09:00', 'estacion', 'udaondo', 'Ejemplo · Estación']);
+    const created = [];
+    for (const [time, from, to, name] of trips) {
+      const quote = await createQuote(deps, { originId: `prueba-${from}`, destinationId: `prueba-${to}` });
+      created.push(await createDriverTrip(deps, { date, time, name, phone: '1100000000', quoteId: quote.id, paymentStatus: 'cash', notes: 'Viaje de ejemplo con tiempos de prueba' }));
+    }
+    res.status(201).json({ trips: created });
+  }));
+  r.delete('/api/chofer/ejemplos', wrap(async (req, res) => {
+    const { rowCount } = await db.query(
+      `UPDATE bookings SET status = 'cancelled', hold_expires_at = NULL
+        WHERE passenger_name LIKE 'Ejemplo ·%' AND status IN ('hold', 'confirmed')`,
+    );
+    res.json({ cancelled: rowCount });
+  }));
+
   r.get('/api/chofer/revisar', wrap(async (req, res) => {
     const { rows: bookings } = await db.query(
       `SELECT * FROM bookings WHERE review_reason IS NOT NULL AND resolved_at IS NULL ORDER BY start_at`,
@@ -302,6 +333,8 @@ function settingsView(s, cfg) {
     driverPhoneLabel: formatPhone(s.driver_phone || cfg.driverPhone),
     ratePerKm: Number(s.rate_per_km),
     marginMin: s.margin_min,
+    base: s.base_label ? { label: s.base_label, lat: s.base_lat, lng: s.base_lng } : null,
+    examples: cfg.appEnv !== 'production',
     slotStepMin: s.slot_step_min,
     minNoticeMin: s.min_notice_min,
     holdMin: s.hold_min,

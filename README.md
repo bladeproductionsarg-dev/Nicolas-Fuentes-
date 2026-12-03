@@ -76,6 +76,48 @@ test/                pruebas automáticas (PostgreSQL real embebido)
 test/e2e/            recorridos en navegador móvil (Playwright, Python)
 ```
 
+## Cómo se calculan los turnos
+
+El pasajero elige **día → recorrido → horario**. Los horarios que ve ya están calculados para su recorrido
+(`src/schedule.js`). La hora elegida es la hora en que Nicolás tiene que estar en la dirección de búsqueda.
+Un horario de la grilla (cada 30 minutos, configurable) se ofrece solo si:
+
+1. **Llega a buscarlo:** fin del viaje anterior + margen operativo + manejo hasta el nuevo origen ≤ hora pedida.
+   Si es el primero del día: inicio de la jornada + manejo desde la base de salida ≤ hora pedida.
+2. **Llega al viaje siguiente:** hora pedida + duración del viaje + margen + manejo hasta la siguiente búsqueda
+   ≤ hora de esa reserva.
+
+Además el viaje tiene que terminar dentro de la jornada y no puede pisar un bloqueo. Cuentan los viajes
+confirmados (web y cargados a mano) y las retenciones de pago vigentes. Todo se calcula en minutos; la duración
+es la real (un viaje de 10 minutos dura 10). El margen se aplica una vez por viaje y, junto con la base de salida,
+se configura en **Mi agenda** (valor inicial: 5 minutos). El precio sigue siendo km del recorrido con pasajero ×
+tarifa; el manejo vacío solo sirve para organizar la agenda.
+
+Al pagar, el servidor vuelve a validar el viaje completo con un candado de agenda (`pg_advisory_xact_lock`):
+dos pasajeros no pueden retener viajes incompatibles aunque hayan elegido horas distintas. Si no se puede calcular
+un tramo de manejo, la página ofrece reintentar antes de pasar al pago. Si un viaje cargado a mano no tiene
+ubicación en el mapa, se suponen 30 minutos de manejo hacia y desde ese viaje.
+
+### Ejemplos de Ituzaingó (tiempos de prueba)
+
+Fuera de producción, el buscador de direcciones ofrece lugares de prueba al escribir **"prueba"**. Entre ellos
+se usan estos minutos fijos (`src/maps/test-places.js`); con cualquier otra dirección, el mapa real.
+
+| Tramo | Minutos |
+|---|---|
+| Casa de Ana → Municipalidad (viaje de las 8:00) | 10 |
+| Municipalidad → Pasajero cercano | 10 |
+| Municipalidad → Pasajero lejano | 25 |
+| Pasajero cercano → Hospital de Ituzaingó | 20 |
+| Hospital de Ituzaingó → Estación Ituzaingó | 15 |
+| Pasajero cercano → Club Ituzaingó | 15 |
+| Club Ituzaingó → Estación Ituzaingó | 10 |
+| Estación Ituzaingó → Plaza Villa Udaondo (viaje de las 9:00) | 10 |
+| Cualquier otro par de lugares de prueba, incluida la base | 15 |
+
+En el panel, **Mi agenda → Probar con ejemplos de Ituzaingó** carga los viajes de las 8:00 (y de las 9:00) en el
+día elegido. Los cuatro casos también están en `test/turnos.test.js`.
+
 ## Pruebas
 
 ```bash

@@ -1,3 +1,4 @@
+import { routeAvailability } from '../schedule.js';
 import express from 'express';
 import { getMonthCalendar, getDaySlots, expireHolds } from '../availability.js';
 import { getSettings } from '../settings.js';
@@ -64,13 +65,18 @@ export function publicRoutes(deps) {
     res.json({ place: { label: r2.place.label, lat: r2.place.lat, lng: r2.place.lng } });
   }));
 
+  // Cotiza el recorrido y devuelve los horarios que el chofer realmente puede cumplir ese día
+  // (y, si no hay, el próximo horario compatible). Con `time`, además evalúa esa hora puntual.
   r.post('/api/quote', wrap(async (req, res) => {
     const { originId, destinationId, sessionToken, date, time } = req.body || {};
-    validDateTime(date, time);
+    if (!isValidDate(String(date || ''))) throw new AppError(400, 'date', 'Elegí el día del viaje.');
+    if (time !== undefined && time !== null && time !== '') validDateTime(date, time);
     const quote = await createQuote(deps, { originId, destinationId, sessionToken });
     const settings = await getSettings(db);
-    const fit = await checkQuoteFit(deps, quote, date, time);
-    res.json({ quote: quoteView(quote, settings), fit });
+    await expireHolds(db);
+    const availability = await routeAvailability(deps, quote, date);
+    const fit = time ? await checkQuoteFit(deps, quote, date, time) : undefined;
+    res.json({ quote: quoteView(quote, settings), availability, fit });
   }));
 
   r.post('/api/bookings', wrap(async (req, res) => {

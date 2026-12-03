@@ -1,7 +1,9 @@
-// Página del pasajero: elegir día y hora → recorrido → revisar y pagar → estado de la reserva.
+// Página del pasajero: día → recorrido → horarios para ese recorrido → revisar y pagar → estado de la reserva.
+// Los horarios que se ofrecen ya están calculados para el recorrido: el chofer llega a buscarlo a tiempo
+// y después llega a su viaje siguiente.
 import { api, h, $, fill, animate, icon, checkIcon, routeMap, money, kmLabel, durationLabel, longDate, monthName, addressField, demoBanner } from './ui.js';
 
-const KEY = 'reserva-v1';
+const KEY = 'reserva-v2';
 const main = $('#contenido');
 let config = null;
 let state = load();
@@ -27,10 +29,13 @@ window.addEventListener('popstate', (e) => {
   go(e.state?.step || new URLSearchParams(location.search).get('paso') || 'dia', { push: false });
 });
 
+const hasRoute = () => Boolean(state.origin?.id && state.dest?.id);
+
 function render() {
   clearTimeout(pollTimer);
-  if (state.step === 'recorrido' && state.date && state.time) return renderRoute();
-  if (state.step === 'revisar' && state.quote && state.fit?.ok) return renderReview();
+  if (state.step === 'recorrido' && state.date) return renderRoute();
+  if (state.step === 'horarios' && state.date && hasRoute()) return renderSlots();
+  if (state.step === 'revisar' && state.quote && state.date && state.time) return renderReview();
   return renderDay();
 }
 
@@ -46,28 +51,29 @@ function show(...nodes) {
 }
 
 function stepper(n) {
-  const names = ['Día y hora', 'Recorrido', 'Pago'];
-  const list = h('ol', { class: 'stepper', 'aria-label': `Paso ${n} de 3` },
+  const names = ['Día', 'Recorrido', 'Horario', 'Pago'];
+  const list = h('ol', { class: 'stepper', 'aria-label': `Paso ${n} de ${names.length}` },
     names.map((name, i) => h('li', { class: i + 1 < n ? 'done' : '', 'aria-current': i + 1 === n ? 'step' : null }, name)));
   // La barra del paso actual se completa con una transición al entrar.
   requestAnimationFrame(() => requestAnimationFrame(() => list.children[n - 1]?.classList.add('current')));
   return list;
 }
 
-function whenChip(onChange) {
+function chip(text, action, onClick) {
   return h('div', { class: 'chip' },
-    h('span', {}, `${longDate(state.date)} · ${state.time} h`),
-    h('button', { type: 'button', class: 'btn-link', onclick: onChange }, 'Cambiar día u hora'));
+    h('span', {}, text),
+    h('button', { type: 'button', class: 'btn-link', onclick: onClick }, action));
 }
+const dayChip = () => chip(longDate(state.date), 'Cambiar día', () => go('dia'));
+const short = (label) => String(label || '').split(',')[0];
 
-// ───────────── Paso 1: día y hora ─────────────
+// ───────────── Paso 1: día ─────────────
 async function renderDay() {
   const today = config.today;
   if (!state.month) state.month = today.slice(0, 7);
   if (state.date && state.date < today) { state.date = null; state.time = null; }
 
   const calBox = h('div', { class: 'card', id: 'calendario' }, h('p', {}, 'Cargando calendario…'));
-  const slotsBox = h('section', { id: 'horarios', 'aria-live': 'polite' });
   const next = h('div', { class: 'actions', id: 'seguir' });
   const live = h('p', { class: 'visually-hidden', 'aria-live': 'polite' });
 
@@ -75,11 +81,11 @@ async function renderDay() {
     h('h1', {}, 'Reservá tu viaje'),
     stepper(1),
     h('h2', { 'data-focus': true }, '¿Qué día querés viajar?'),
-    h('p', { class: 'lead' }, 'Elegí el día en el calendario y después el horario de salida.'),
-    calBox, slotsBox, next, live,
+    h('p', { class: 'lead' }, 'Elegí el día en el calendario. Después te mostramos los horarios en que te podemos buscar para tu recorrido.'),
+    calBox, next, live,
   );
 
-  const DAY_WORD = { available: 'hay horarios libres', full: 'completo, sin horarios libres', closed: 'sin servicio', past: 'ya pasó' };
+  const DAY_WORD = { available: 'hay lugar', full: 'completo', closed: 'sin servicio', past: 'ya pasó' };
   const MARK = { available: '●', full: '✕' };
 
   function paintDay(btn) {
@@ -87,6 +93,14 @@ async function renderDay() {
     btn.classList.toggle('selected', selected);
     btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
     btn.setAttribute('aria-label', `${longDate(btn.dataset.date)}: ${selected ? 'elegido, ' : ''}${DAY_WORD[btn.dataset.status]}`);
+  }
+
+  function drawNext(scroll) {
+    if (!state.date) { next.replaceChildren(); return; }
+    const target = hasRoute() ? 'horarios' : 'recorrido';
+    next.replaceChildren(h('button', { type: 'button', class: 'btn-primary reveal', onclick: () => go(target) },
+      hasRoute() ? `Ver horarios del ${longDate(state.date).toLowerCase()}` : `Seguir con el ${longDate(state.date).toLowerCase()}`));
+    if (scroll) next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   async function drawCalendar(direction) {
@@ -111,7 +125,7 @@ async function renderDay() {
     const cells = [];
     for (let i = 0; i < offset; i++) cells.push(h('div', { 'aria-hidden': 'true' }));
     for (const d of cal.days) {
-      const clickable = d.status === 'available' || (d.status === 'full' && d.date >= today);
+      const clickable = d.status === 'available';
       const btn = h('button', {
         type: 'button',
         class: `day ${d.status}${d.date === today ? ' today' : ''}`,
@@ -133,97 +147,32 @@ async function renderDay() {
         h('button', { type: 'button', class: 'cal-nav cal-next', 'aria-label': 'Ver el mes siguiente', disabled: state.month >= maxMonth, onclick: () => shift(1) }, icon('right'))),
       h('div', { class: 'cal-body' }, grid),
       h('ul', { class: 'legend' },
-        h('li', {}, h('span', { class: 'swatch available', 'aria-hidden': 'true' }, '●'), 'Hay horarios libres'),
+        h('li', {}, h('span', { class: 'swatch available', 'aria-hidden': 'true' }, '●'), 'Hay lugar'),
         h('li', {}, h('span', { class: 'swatch full', 'aria-hidden': 'true' }, '✕'), 'Completo'),
         h('li', {}, h('span', { class: 'swatch selected', 'aria-hidden': 'true' }), 'Día elegido')),
     );
   }
 
-  async function pickDay(date) {
-    if (state.date === date) return;
-    state.time = null;
-    state.date = date;
-    save();
-    calBox.querySelectorAll('.day[data-date]').forEach(paintDay);
-    await drawSlots(true);
-  }
-
-  const LABELS = { free: 'Libre', busy: 'Ocupado', past: 'Ya pasó', blocked: 'No disponible' };
-
-  function paintSlot(btn) {
-    const sel = btn.dataset.time === state.time;
-    const word = LABELS[btn.dataset.status];
-    btn.classList.toggle('selected', sel);
-    btn.setAttribute('aria-pressed', sel ? 'true' : 'false');
-    btn.setAttribute('aria-label', `${btn.dataset.time}: ${sel ? 'elegido' : word}`);
-    btn.querySelector('.st').textContent = sel ? 'Elegido' : word;
-  }
-
-  function drawNext() {
-    if (!state.time) { next.replaceChildren(); return; }
-    const label = `Seguir con las ${state.time} h`;
-    const existing = next.querySelector('button');
-    if (existing) { existing.textContent = label; return; }
-    next.replaceChildren(h('button', { type: 'button', class: 'btn-primary reveal', onclick: () => go('recorrido') }, label));
-  }
-
-  async function drawSlots(reveal) {
-    next.replaceChildren();
-    if (!state.date) { slotsBox.replaceChildren(); return; }
-    let data;
-    try {
-      data = await api(`/api/slots?date=${state.date}`);
-    } catch (e) {
-      slotsBox.replaceChildren(errorNotice(e.message, () => drawSlots(false)));
-      return;
+  function pickDay(date) {
+    if (state.date !== date) {
+      state.date = date;
+      state.time = null; // la hora depende del día; las direcciones se conservan
+      save();
     }
-    const visible = data.slots.filter((s) => s.status !== 'closed');
-    const free = visible.filter((s) => s.status === 'free');
-    if (state.time && !free.some((s) => s.time === state.time)) state.time = null;
-    const grid = h('div', { class: `slots${reveal ? ' reveal' : ''}`, role: 'group', 'aria-label': 'Horarios de salida' },
-      visible.map((s, i) => {
-        const btn = h('button', {
-          type: 'button',
-          class: `slot ${s.status === 'free' ? 'free' : 'unavailable'}`,
-          'data-time': s.time,
-          'data-status': s.status,
-          disabled: s.status !== 'free',
-          onclick: () => {
-            state.time = s.time;
-            save();
-            slotsBox.querySelectorAll('.slot').forEach(paintSlot);
-            drawNext();
-            live.textContent = `Elegiste las ${s.time}. Tocá Seguir.`;
-            next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-          },
-        }, h('span', {}, s.time), h('span', { class: 'st' }));
-        btn.style.setProperty('--i', i);
-        paintSlot(btn);
-        return btn;
-      }));
-    slotsBox.replaceChildren(
-      h('div', { class: `card${reveal ? ' reveal' : ''}` },
-        h('h3', {}, `Horarios del ${longDate(state.date).toLowerCase()}`),
-        free.length
-          ? h('p', { class: 'hint' }, 'Elegí la hora en que te buscamos.')
-          : h('div', { class: 'notice warn' }, h('strong', {}, 'Este día no tiene horarios libres.'), 'Elegí otro día en el calendario.'),
-        grid),
-    );
-    drawNext();
-    if (reveal) slotsBox.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    calBox.querySelectorAll('.day[data-date]').forEach(paintDay);
+    live.textContent = `Elegiste el ${longDate(date)}. Tocá Seguir.`;
+    drawNext(true);
   }
 
   await drawCalendar();
-  if (state.date) await drawSlots(false);
+  drawNext(false);
 }
 
 // ───────────── Paso 2: recorrido ─────────────
-function renderRoute({ autoCalc = false } = {}) {
-  const result = h('section', { 'aria-live': 'polite', id: 'resultado' });
-  const actions = h('div', { class: 'actions' });
-
-  const mapBox = h('div', { class: 'route-map', hidden: true, role: 'img', 'aria-label': 'Mapa del recorrido' });
+function renderRoute() {
+  const mapBox = h('div', { class: 'route-map', hidden: true, role: 'img', 'aria-label': 'Mapa con los puntos elegidos' });
   const map = routeMap(mapBox);
+  const errors = h('div', { 'aria-live': 'polite' });
 
   // Al elegir una dirección se marca en el mapa para que la persona confirme que es esa.
   async function locate(which, field, p) {
@@ -241,114 +190,151 @@ function renderRoute({ autoCalc = false } = {}) {
 
   const origin = addressField({
     id: 'origen', label: '¿Dónde te buscamos?', value: state.origin,
-    onPick: (p) => { state.origin = p; clearQuote(); locate('origin', origin, p); },
+    onPick: (p) => { state.origin = p; routeChanged(); locate('origin', origin, p); },
   });
   const dest = addressField({
     id: 'destino', label: '¿A dónde vas?', value: state.dest,
-    onPick: (p) => { state.dest = p; clearQuote(); locate('dest', dest, p); },
+    onPick: (p) => { state.dest = p; routeChanged(); locate('dest', dest, p); },
   });
 
-  function clearQuote() {
+  // Si cambia una dirección, los horarios se vuelven a calcular; el día y los datos de contacto se conservan.
+  function routeChanged() {
     state.quote = null;
-    state.fit = null;
+    state.time = null;
     save();
-    result.replaceChildren();
-    map.setPath(null);
-    drawActions();
+    errors.replaceChildren();
   }
 
-  function drawActions() {
-    const btns = [];
-    if (state.quote && state.fit?.ok) {
-      btns.push(h('button', { type: 'button', class: 'btn-primary', onclick: () => go('revisar') }, 'Seguir'));
-    } else if (!state.quote) {
-      btns.push(h('button', { type: 'button', class: 'btn-primary', id: 'calcular', onclick: calc }, 'Calcular el precio'));
-    }
-    btns.push(h('button', { type: 'button', class: 'btn-link', onclick: () => go('dia') }, 'Volver para corregir el día u horario'));
-    actions.replaceChildren(...btns);
-  }
-
-  async function calc() {
+  function next() {
     let bad = false;
     if (!state.origin) { origin.setError('Escribí la dirección y elegila de la lista de sugerencias.'); bad = true; }
     if (!state.dest) { dest.setError('Escribí la dirección y elegila de la lista de sugerencias.'); bad = true; }
     if (bad) { (state.origin ? dest : origin).focus(); return; }
-    const btn = $('#calcular');
-    if (btn) { btn.disabled = true; btn.textContent = 'Calculando…'; }
-    result.replaceChildren(h('p', {}, 'Calculando el recorrido…'));
-    try {
-      const data = await api('/api/quote', {
-        method: 'POST',
-        body: { originId: state.origin.id, destinationId: state.dest.id, sessionToken: state.origin.session, date: state.date, time: state.time },
-      });
-      state.quote = data.quote;
-      state.fit = data.fit;
-      if (state.origin) state.origin.point = data.quote.originPoint;
-      if (state.dest) state.dest.point = data.quote.destinationPoint;
-      save();
-      drawResult();
-    } catch (e) {
-      result.replaceChildren();
-      if (e.field === 'origin') { origin.setError(e.message); origin.focus(); }
-      else if (e.field === 'destination') { dest.setError(e.message); dest.focus(); }
-      else result.replaceChildren(errorNotice(e.message));
-    }
-    drawActions();
-  }
-
-  function drawResult() {
-    const q = state.quote;
-    const f = state.fit;
-    map.setPoint('origin', q.originPoint, 'Te buscamos acá');
-    map.setPoint('dest', q.destinationPoint, 'Destino');
-    map.setPath(q.path);
-    const nodes = [
-      h('div', { class: 'card reveal' },
-        h('h3', {}, 'Tu viaje'),
-        h('dl', { class: 'summary' },
-          row('Distancia por calles', kmLabel(q.distanceKm)),
-          row('Duración estimada en auto', durationLabel(q.durationMin)),
-          f.ok ? row('Llegada estimada', `${f.arrival} h`) : null,
-          row('Tarifa', `${money(q.ratePerKm)} por km`),
-          row('Precio total', money(q.total), 'total'))),
-    ];
-    if (!f.ok) {
-      nodes.push(h('div', { class: 'notice warn', role: 'alert' },
-        h('strong', {}, `El viaje no entra a las ${state.time} h.`),
-        f.message,
-        ' Tus direcciones quedan guardadas.'));
-      if (f.suggestions?.length) {
-        nodes.push(h('h3', {}, 'Estos horarios sí sirven para este viaje:'),
-          h('div', { class: 'actions' }, f.suggestions.map((s) => h('button', {
-            type: 'button', class: 'btn-block',
-            onclick: () => { state.date = s.date; state.time = s.time; state.quote = null; state.fit = null; save(); renderRoute({ autoCalc: true }); },
-          }, s.label))));
-      } else {
-        nodes.push(h('p', {}, 'No encontramos horarios cercanos para un viaje de esta duración. Probá con otro día.'));
-      }
-      nodes.push(h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));
-    }
-    result.replaceChildren(...nodes);
-    if (f.ok) result.querySelector('.card')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    go('horarios');
   }
 
   show(
     stepper(2),
     h('h2', { 'data-focus': true }, 'Indicá el recorrido'),
-    whenChip(() => go('dia')),
+    dayChip(),
     h('div', { class: 'card' }, origin.el, dest.el),
     mapBox,
-    result,
-    actions,
+    errors,
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'btn-primary', onclick: next }, 'Ver horarios disponibles'),
+      h('button', { type: 'button', class: 'btn-link', onclick: () => go('dia') }, 'Volver para cambiar el día')),
   );
   if (state.origin?.point) map.setPoint('origin', state.origin.point, 'Te buscamos acá');
   if (state.dest?.point) map.setPoint('dest', state.dest.point, 'Destino');
-  if (state.quote && state.fit) drawResult();
-  drawActions();
-  if (autoCalc) calc();
 }
 
-// ───────────── Paso 3: revisar y pagar ─────────────
+// ───────────── Paso 3: horarios disponibles para este recorrido ─────────────
+async function renderSlots() {
+  const body = h('div', { 'aria-live': 'polite' }, h('div', { class: 'card' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('p', { class: 'center' }, 'Calculando los horarios para tu recorrido…')));
+  const mapBox = h('div', { class: 'route-map', hidden: true, role: 'img', 'aria-label': 'Mapa del recorrido' });
+  const map = routeMap(mapBox);
+  const next = h('div', { class: 'actions' });
+  const live = h('p', { class: 'visually-hidden', 'aria-live': 'polite' });
+
+  show(
+    stepper(3),
+    h('h2', { 'data-focus': true }, 'Horarios disponibles para este recorrido'),
+    dayChip(),
+    chip(`${short(state.origin.text)} → ${short(state.dest.text)}`, 'Cambiar direcciones', () => go('recorrido')),
+    body, next, live, mapBox,
+  );
+
+  let data;
+  try {
+    data = await api('/api/quote', {
+      method: 'POST',
+      body: { originId: state.origin.id, destinationId: state.dest.id, sessionToken: state.origin.session, date: state.date },
+    });
+  } catch (e) {
+    if (e.field === 'origin' || e.field === 'destination') {
+      body.replaceChildren(h('div', { class: 'notice warn', role: 'alert' }, h('strong', {}, 'Revisá las direcciones.'), h('p', {}, e.message)),
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn-primary', onclick: () => go('recorrido') }, 'Corregir las direcciones')));
+      return;
+    }
+    // Por ejemplo, si no se pudo calcular el manejo entre viajes: se ofrece reintentar antes de pagar.
+    body.replaceChildren(errorNotice(e.message, () => renderSlots()));
+    return;
+  }
+  if (state.step !== 'horarios') return;
+
+  const q = data.quote;
+  const av = data.availability;
+  state.quote = q;
+  state.origin.point = q.originPoint;
+  state.dest.point = q.destinationPoint;
+  if (state.time && !av.slots.some((s) => s.time === state.time)) state.time = null;
+  save();
+
+  map.setPoint('origin', q.originPoint, 'Te buscamos acá');
+  map.setPoint('dest', q.destinationPoint, 'Destino');
+  map.setPath(q.path);
+
+  const summary = h('div', { class: 'card' },
+    h('h3', {}, 'Tu viaje'),
+    h('dl', { class: 'summary' },
+      row('Distancia por calles', kmLabel(q.distanceKm)),
+      row('Duración estimada en auto', durationLabel(q.durationMin)),
+      row('Tarifa', `${money(q.ratePerKm)} por km`),
+      row('Precio total', money(q.total), 'total')));
+
+  function paintSlot(btn) {
+    const sel = btn.dataset.time === state.time;
+    btn.classList.toggle('selected', sel);
+    btn.setAttribute('aria-pressed', sel ? 'true' : 'false');
+    btn.setAttribute('aria-label', `${btn.dataset.time} h, llegás a destino ${btn.dataset.arrival} h${sel ? ', elegido' : ''}`);
+    btn.querySelector('.st').textContent = sel ? 'Elegido' : `Llegás ${btn.dataset.arrival}`;
+  }
+  function drawNext(scroll) {
+    if (!state.time) { next.replaceChildren(); return; }
+    next.replaceChildren(h('button', { type: 'button', class: 'btn-primary reveal', onclick: () => go('revisar') }, `Seguir con las ${state.time} h`));
+    if (scroll) next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  let slotsCard;
+  if (av.slots.length) {
+    const grid = h('div', { class: 'slots reveal', role: 'group', 'aria-label': 'Horarios en que te podemos buscar' },
+      av.slots.map((s, i) => {
+        const btn = h('button', {
+          type: 'button', class: 'slot free', 'data-time': s.time, 'data-arrival': s.arrival,
+          onclick: () => {
+            state.time = s.time;
+            save();
+            grid.querySelectorAll('.slot').forEach(paintSlot);
+            live.textContent = `Elegiste las ${s.time}. Tocá Seguir.`;
+            drawNext(true);
+          },
+        }, h('span', {}, s.time), h('span', { class: 'st' }));
+        btn.style.setProperty('--i', i);
+        paintSlot(btn);
+        return btn;
+      }));
+    slotsCard = h('div', { class: 'card reveal' },
+      h('h3', {}, `¿A qué hora te buscamos el ${longDate(state.date).toLowerCase()}?`),
+      h('p', { class: 'hint' }, 'Es la hora en que el chofer va a estar en tu dirección. Solo te mostramos los horarios que puede cumplir para este recorrido.'),
+      grid);
+  } else {
+    slotsCard = h('div', { class: 'notice warn reveal', role: 'alert' },
+      h('strong', {}, `El ${longDate(state.date).toLowerCase()} no hay horarios para este recorrido.`),
+      av.next
+        ? h('p', {}, 'El próximo horario en que te podemos buscar:')
+        : h('p', {}, 'Elegí otro día en el calendario.'),
+      h('div', { class: 'actions' },
+        av.next ? h('button', {
+          type: 'button', class: 'btn-primary',
+          onclick: () => { state.date = av.next.date; state.time = av.next.time; state.month = av.next.date.slice(0, 7); save(); renderSlots(); },
+        }, av.next.label) : null,
+        h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));
+  }
+  body.replaceChildren(slotsCard, summary);
+  drawNext(false);
+}
+
+// ───────────── Paso 4: revisar y pagar ─────────────
 function renderReview() {
   const q = state.quote;
   const errors = h('div', { 'aria-live': 'assertive' });
@@ -375,6 +361,7 @@ function renderReview() {
     payBtn.disabled = true;
     payBtn.textContent = 'Guardando tu horario…';
     try {
+      // El servidor vuelve a verificar el viaje completo contra la agenda y retiene el turno.
       const data = await api('/api/bookings', {
         method: 'POST',
         body: { quoteId: q.id, date: state.date, time: state.time, name: state.name, phone: state.phone, replace: state.booking || undefined },
@@ -388,15 +375,14 @@ function renderReview() {
       payBtn.textContent = `Pagar ${money(q.total)} y reservar`;
       if (err.field === 'name') { setErr(name, nameErr, err.message); name.focus(); return; }
       if (err.field === 'phone') { setErr(phone, phoneErr, err.message); phone.focus(); return; }
-      if (err.code === 'quote_expired' || err.code === 'quote_missing') {
-        state.quote = null; state.fit = null; save();
-        go('recorrido');
-        renderRoute({ autoCalc: true });
-        return;
-      }
+      if (err.code === 'quote_expired' || err.code === 'quote_missing') { go('horarios'); return; }
       if (err.code === 'not_available') {
         errors.replaceChildren(unavailableNotice(err));
         errors.querySelector('strong')?.scrollIntoView({ block: 'center' });
+        return;
+      }
+      if (err.code === 'travel_unavailable') {
+        errors.replaceChildren(errorNotice(err.message, () => payBtn.click()));
         return;
       }
       errors.replaceChildren(errorNotice(err.message));
@@ -404,12 +390,12 @@ function renderReview() {
   }
 
   show(
-    stepper(3),
+    stepper(4),
     h('h2', { 'data-focus': true }, 'Revisá tu viaje'),
     h('div', { class: 'card' },
       h('dl', { class: 'summary' },
         row('Fecha', longDate(state.date), null, () => go('dia')),
-        row('Hora de salida', `${state.time} h`, null, () => go('dia')),
+        row('Te buscamos a las', `${state.time} h`, null, () => go('horarios')),
         row('Te buscamos en', q.origin, null, () => go('recorrido')),
         row('Vas a', q.destination, null, () => go('recorrido')),
         row('Distancia', kmLabel(q.distanceKm)),
@@ -428,7 +414,7 @@ function renderReview() {
       errors,
       h('div', { class: 'actions' },
         payBtn,
-        h('button', { type: 'button', class: 'btn-link', onclick: () => go('recorrido') }, 'Volver para corregir'))),
+        h('button', { type: 'button', class: 'btn-link', onclick: () => go('horarios') }, 'Volver a los horarios'))),
   );
 }
 
@@ -446,19 +432,18 @@ function errorNotice(message, retry) {
     retry ? h('button', { type: 'button', onclick: retry }, 'Probar de nuevo') : null);
 }
 
+/** El turno se ocupó mientras la persona completaba sus datos: se ofrecen otros horarios del mismo recorrido. */
 function unavailableNotice(err) {
   return h('div', { class: 'notice warn', role: 'alert' },
     h('strong', {}, 'Ese horario ya no está disponible.'),
     h('p', {}, `${err.message} Tus datos quedan guardados.`),
-    err.suggestions?.length ? h('p', {}, 'Podés elegir uno de estos horarios:') : h('p', {}, 'Elegí otro día u horario.'),
+    err.suggestions?.length ? h('p', {}, 'Para el mismo recorrido te podemos buscar:') : h('p', {}, 'Elegí otro día u horario.'),
     h('div', { class: 'actions' },
       (err.suggestions || []).map((s) => h('button', {
         type: 'button', class: 'btn-block',
         onclick: () => {
-          state.date = s.date; state.time = s.time; state.quote = null; state.fit = null; save();
-          history.pushState({ step: 'recorrido' }, '', '/?paso=recorrido');
-          state.step = 'recorrido';
-          renderRoute({ autoCalc: true });
+          state.date = s.date; state.time = s.time; state.month = s.date.slice(0, 7); save();
+          go('horarios');
         },
       }, s.label)),
       h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));

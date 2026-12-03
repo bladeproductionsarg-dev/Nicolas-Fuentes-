@@ -142,12 +142,12 @@ test('un viaje demasiado largo para el hueco elegido ofrece horarios cercanos qu
   const first = await env.hold({ date, time: '12:00', destinationId: 'demo-4' });
   await env.call('POST', `/api/demo/checkout/${checkoutIdOf(first.booking)}`, { outcome: 'approve' });
 
-  // A Mar del Plata (~5 h) a las 08:00: no entra antes de las 12:00.
-  const q = await env.call('POST', '/api/quote', { originId: 'demo-2', destinationId: 'demo-21', date, time: '08:00' });
+  // A Mar del Plata (~5 h) a las 10:00: no llega al viaje de las 12:00.
+  const q = await env.call('POST', '/api/quote', { originId: 'demo-2', destinationId: 'demo-21', date, time: '10:00' });
   assert.equal(q.status, 200);
   assert.ok(q.data.quote.durationMin > 240);
   assert.equal(q.data.fit.ok, false);
-  assert.equal(q.data.fit.reason, 'busy');
+  assert.equal(q.data.fit.reason, 'next_conflict');
   assert.ok(q.data.fit.suggestions.length > 0);
   // La sugerencia realmente sirve: se puede reservar.
   const s = q.data.fit.suggestions[0];
@@ -159,7 +159,7 @@ test('un viaje demasiado largo para el hueco elegido ofrece horarios cercanos qu
   assert.equal(late.data.fit.reason, 'too_long');
 
   // Y si igual intenta reservar ese horario, el servidor lo vuelve a verificar.
-  const forced = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time: '08:00', name: 'Carlos', phone: '11 5555 6666' });
+  const forced = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time: '10:00', name: 'Carlos', phone: '11 5555 6666' });
   assert.equal(forced.status, 409);
 });
 

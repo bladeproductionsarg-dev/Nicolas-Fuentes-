@@ -2,7 +2,8 @@
 import crypto from 'node:crypto';
 import { tx, EXCLUSION_VIOLATION } from './db.js';
 import { getSettings } from './settings.js';
-import { expireHolds, loadAgenda, checkFit, suggestAlternatives } from './availability.js';
+import { expireHolds } from './availability.js';
+import { checkTrip, lockAgenda, routeAvailability, REASON_MESSAGES, suggestion } from './schedule.js';
 import { enqueueNotifications, dispatchPending } from './messaging/index.js';
 import {
   now as clockNow, localToDate, localParts, addMinutes, formatLongDate, formatTime, formatArs,
@@ -67,7 +68,8 @@ export async function createQuote({ db, maps }, { originId, destinationId, sessi
   }
   const settings = await getSettings(db);
   const km = round1(route.distanceMeters / 1000);
-  const durationMin = Math.max(10, Math.ceil(route.durationSeconds / 60 / 5) * 5);
+  // Duración real en minutos: un viaje de 10 minutos dura 10 minutos (no se redondea a la grilla).
+  const durationMin = Math.max(1, Math.ceil(route.durationSeconds / 60));
   const rate = Number(settings.rate_per_km);
   const total = Math.round(km * rate);
   const { rows } = await db.query(
@@ -97,30 +99,25 @@ export function quoteView(q, settings) {
   };
 }
 
-const FIT_MESSAGES = {
-  past: 'Ese horario ya no se puede reservar.',
-  closed: 'Ese horario está fuera de los días y horarios de trabajo.',
-  too_long: 'El viaje es demasiado largo para ese horario: terminaría después del horario de trabajo.',
-  blocked: 'El chofer no está disponible en ese horario.',
-  busy: 'El viaje completo no entra en ese horario porque se superpone con otro viaje.',
-};
+const FIT_MESSAGES = REASON_MESSAGES;
 
-/** Comprueba si el viaje cotizado entra en la agenda a la hora elegida y, si no, ofrece alternativas. */
-export async function checkQuoteFit({ db }, quote, date, time, { excludeBookingId = null } = {}) {
-  const settings = await getSettings(db);
-  const start = localToDate(date, time);
-  const ctx = await loadAgenda(db, addMinutes(start, -1440), addMinutes(start, quote.duration_min + settings.margin_min + 1440), { excludeBookingId });
-  const fit = checkFit(ctx, start, quote.duration_min, settings.margin_min);
-  if (fit.ok) {
-    return { ok: true, arrival: formatTime(fit.end) };
-  }
-  const suggestions = await suggestAlternatives(db, start, quote.duration_min, settings.margin_min, { excludeBookingId });
-  return { ok: false, reason: fit.reason, message: FIT_MESSAGES[fit.reason], suggestions: suggestions.map(suggestionView) };
+/** Sugerencias para el mismo recorrido: otros horarios de ese día o el próximo día compatible. */
+async function alternativesFor(deps, quote, date, { excludeBookingId = null } = {}) {
+  const av = await routeAvailability(deps, quote, date, { excludeBookingId });
+  const list = av.slots.slice(0, 6).map((x) => suggestion(date, x.time));
+  if (!list.length && av.next) list.push(av.next);
+  return list;
+}
+
+/** Comprueba si el viaje cotizado entra a la hora elegida y, si no, ofrece alternativas (mismo recorrido). */
+export async function checkQuoteFit(deps, quote, date, time, { excludeBookingId = null } = {}) {
+  const ev = await checkTrip(deps, deps.db, quote, localToDate(date, time), { excludeBookingId });
+  if (ev.ok) return { ok: true, arrival: formatTime(ev.dropoff) };
+  return { ok: false, reason: ev.reason, message: FIT_MESSAGES[ev.reason], suggestions: await alternativesFor(deps, quote, date, { excludeBookingId }) };
 }
 
 export function suggestionView({ date, time }) {
-  const d = localToDate(date, time);
-  return { date, time, label: `${capitalize(formatLongDate(d))} · ${time} h` };
+  return suggestion(date, time);
 }
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -150,6 +147,9 @@ export async function createBookingAndCheckout(deps, input) {
   let booking;
   try {
     booking = await tx(db, async (c) => {
+      // Un solo vehículo: las reservas se revalidan de a una, para que dos pasajeros no puedan
+      // retener viajes incompatibles aunque hayan elegido horas distintas.
+      await lockAgenda(c);
       await expireHolds(c);
       if (input.replace?.code && input.replace?.token) {
         await c.query(
@@ -161,9 +161,10 @@ export async function createBookingAndCheckout(deps, input) {
       const quote = await loadQuote(c, input.quoteId);
       const settings = await getSettings(c);
       const start = localToDate(input.date, input.time);
-      const ctx = await loadAgenda(c, addMinutes(start, -1440), addMinutes(start, quote.duration_min + settings.margin_min + 1440));
-      const fit = checkFit(ctx, start, quote.duration_min, settings.margin_min);
+      const fit = await checkTrip(deps, c, quote, start);
       if (!fit.ok) throw new AppError(409, 'not_available', FIT_MESSAGES[fit.reason], { reason: fit.reason, start, quote, settings });
+      fit.end = fit.dropoff;
+      fit.occEnd = addMinutes(fit.dropoff, settings.margin_min);
       const holdUntil = addMinutes(clockNow(), settings.hold_min);
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
@@ -190,8 +191,7 @@ export async function createBookingAndCheckout(deps, input) {
     });
   } catch (err) {
     if (err.code === 'not_available') {
-      const sug = await suggestAlternatives(db, err.start, err.quote.duration_min, err.settings.margin_min);
-      err.suggestions = sug.map(suggestionView);
+      err.suggestions = await alternativesFor(deps, err.quote, input.date).catch(() => []);
       delete err.start; delete err.quote; delete err.settings;
     }
     throw err;
@@ -228,6 +228,7 @@ async function openCheckout({ db, payments, cfg }, booking) {
 export async function retryPayment(deps, code, token) {
   const { db } = deps;
   const booking = await tx(db, async (c) => {
+    await lockAgenda(c);
     await expireHolds(c);
     const b = await findBooking(c, code, token, { forUpdate: true });
     if (b.status === 'confirmed' || b.status === 'conflict') throw new AppError(409, 'already_paid', 'Este viaje ya tiene un pago aprobado.');
@@ -239,8 +240,7 @@ export async function retryPayment(deps, code, token) {
       return rows[0];
     }
     // Vencida o cancelada: se intenta retener de nuevo la misma franja.
-    const ctx = await loadAgenda(c, addMinutes(b.start_at, -1440), addMinutes(b.end_at, 1440 + b.margin_min), { excludeBookingId: b.id });
-    const fit = checkFit(ctx, b.start_at, b.duration_min, b.margin_min);
+    const fit = await checkTrip(deps, c, b, b.start_at, { excludeBookingId: b.id });
     if (!fit.ok) throw new AppError(409, 'not_available', FIT_MESSAGES[fit.reason], { reason: fit.reason, booking: b });
     try {
       await c.query('SAVEPOINT rehold');
@@ -256,8 +256,7 @@ export async function retryPayment(deps, code, token) {
     }
   }).catch(async (err) => {
     if (err.code === 'not_available' && err.booking) {
-      const sug = await suggestAlternatives(db, err.booking.start_at, err.booking.duration_min, err.booking.margin_min, { excludeBookingId: err.booking.id });
-      err.suggestions = sug.map(suggestionView);
+      err.suggestions = await alternativesFor(deps, err.booking, localParts(err.booking.start_at).date, { excludeBookingId: err.booking.id }).catch(() => []);
       delete err.booking;
     }
     throw err;
@@ -536,6 +535,7 @@ export async function createDriverTrip({ db }, input) {
   if (blk.length && !input.ignoreBlocks) throw new AppError(409, 'blocked', 'Ese horario está bloqueado en tu agenda. Quitá el bloqueo primero.');
 
   return tx(db, async (c) => {
+    await lockAgenda(c);
     await expireHolds(c);
     for (let attempt = 0; attempt < 5; attempt++) {
       try {

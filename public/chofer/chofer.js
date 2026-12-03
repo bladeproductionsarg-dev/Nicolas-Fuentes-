@@ -10,7 +10,7 @@ const VIEWS = [
   ['hoy', 'Hoy'],
   ['agenda', 'Agenda'],
   ['nuevo', 'Cargar viaje'],
-  ['horarios', 'Horarios y bloqueos'],
+  ['horarios', 'Mi agenda'],
   ['ajustes', 'Tarifa y ajustes'],
   ['revisar', 'Para revisar'],
   ['mensajes', 'Mensajes'],
@@ -232,9 +232,85 @@ function renderNewTrip() {
 // ───────── Horarios y bloqueos ─────────
 const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
+/** Cómo se calculan los turnos: base de salida, margen operativo y cada cuánto se ofrecen salidas. */
+function scheduleCard(s) {
+  const v = { marginMin: s.marginMin, slotStepMin: s.slotStepMin };
+  const out = h('div', { 'aria-live': 'polite' });
+  const baseOut = h('div', { 'aria-live': 'polite' });
+  const current = h('p', {}, 'Base actual: ', h('strong', {}, s.base?.label || 'sin cargar (el primer viaje se calcula desde el inicio de la jornada)'));
+  const base = addressField({
+    id: 'base', label: 'Cambiar la base de salida', placeholder: 'Calle y número, localidad',
+    hint: 'Desde acá salís al empezar la jornada. Se usa para calcular a qué hora llegás a buscar al primer pasajero del día.',
+    onPick: async (p) => {
+      if (!p) return;
+      try {
+        const r = await api('/api/chofer/base', { method: 'PUT', body: { placeId: p.id, session: p.session } });
+        current.replaceChildren('Base actual: ', h('strong', {}, r.base.label));
+        baseOut.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Base de salida guardada.'));
+      } catch (e) { baseOut.replaceChildren(errorBox(e)); }
+    },
+  });
+  async function save(e) {
+    e.preventDefault();
+    try {
+      await api('/api/chofer/ajustes', { method: 'PUT', body: { marginMin: Number(v.marginMin), slotStepMin: Number(v.slotStepMin) } });
+      out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Guardado. Los horarios que ven los pasajeros ya se calculan con estos valores.'));
+    } catch (err) { out.replaceChildren(errorBox(err)); }
+  }
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Cómo se calculan tus turnos'),
+    h('p', {}, 'Un horario se ofrece solo si llegás a buscar al pasajero (terminás el viaje anterior, sumás el margen y el manejo hasta su dirección) y si después llegás a tu reserva siguiente. Los tiempos de manejo se calculan por calles para cada recorrido.'),
+    current, base.el, baseOut,
+    h('form', { onsubmit: save, novalidate: true },
+      h('label', { for: 'marginMin' }, 'Margen operativo por viaje (minutos)'),
+      h('p', { class: 'hint' }, 'Tiempo extra después de dejar a cada pasajero (demoras, estacionar, cobrar). Se suma una sola vez por viaje.'),
+      h('input', { id: 'marginMin', type: 'number', min: '0', max: '240', step: '1', inputmode: 'numeric', value: v.marginMin, oninput: (e) => { v.marginMin = e.target.value; } }),
+      h('label', { for: 'slotStepMin' }, 'Los pasajeros ven salidas cada'),
+      h('select', { id: 'slotStepMin', onchange: (e) => { v.slotStepMin = e.target.value; } },
+        [15, 20, 30, 60].map((n) => h('option', { value: n, selected: Number(v.slotStepMin) === n }, n === 60 ? '1 hora' : `${n} minutos`))),
+      out,
+      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Guardar'))));
+}
+
+/** Ejemplos de Ituzaingó con tiempos de prueba, para comprobar el cálculo de turnos. */
+function examplesCard() {
+  const ex = { date: config.today, set: 'solo' };
+  const out = h('div', { 'aria-live': 'polite' });
+  async function load(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/chofer/ejemplos', { method: 'POST', body: ex });
+      out.replaceChildren(h('div', { class: 'notice ok', role: 'status' },
+        h('strong', {}, `Ejemplo cargado el ${longDate(ex.date).toLowerCase()}.`),
+        h('p', {}, r.trips.map((t) => `${t.time} h: ${t.origin.replace(/, Ituzaingó$/, '')} → ${t.destination.replace(/, Ituzaingó$/, '')}`).join(' · ')),
+        h('p', {}, 'Ahora abrí la página de reservas, elegí ese día y escribí "prueba" en las direcciones.')));
+    } catch (err) { out.replaceChildren(errorBox(err)); }
+  }
+  async function clear() {
+    try {
+      const r = await api('/api/chofer/ejemplos', { method: 'DELETE' });
+      out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, `Se borraron ${r.cancelled} viaje(s) de ejemplo.`));
+    } catch (err) { out.replaceChildren(errorBox(err)); }
+  }
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Probar con ejemplos de Ituzaingó'),
+    h('p', {}, 'Carga viajes de ejemplo con tiempos de manejo fijos (de prueba) para ver cómo se calculan los turnos. En la página de reservas, los lugares de prueba aparecen al escribir "prueba".'),
+    h('form', { onsubmit: load, novalidate: true },
+      h('label', { for: 'ex-date' }, 'Día'),
+      h('input', { id: 'ex-date', type: 'date', value: ex.date, onchange: (e) => { ex.date = e.target.value; } }),
+      h('fieldset', {},
+        h('legend', { class: 'label' }, 'Qué viajes cargar'),
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'ex-set', checked: true, onchange: () => { ex.set = 'solo'; } }), 'Ejemplos 1 y 2: un viaje a las 8:00 (Casa de Ana → Municipalidad, 10 min)'),
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'ex-set', onchange: () => { ex.set = 'siguiente'; } }), 'Ejemplos 3 y 4: el de las 8:00 y otro a las 9:00 (Estación Ituzaingó → Plaza Villa Udaondo)')),
+      out,
+      h('div', { class: 'actions' },
+        h('button', { type: 'submit', class: 'btn-primary' }, 'Cargar ejemplo'),
+        h('button', { type: 'button', class: 'btn-block', onclick: clear }, 'Borrar todos los viajes de ejemplo'))));
+}
+
 async function renderHours() {
-  frame('Horarios y bloqueos', h('p', {}, 'Cargando…'));
-  const [{ hours }, { blocks }] = await Promise.all([api('/api/chofer/horarios'), api('/api/chofer/bloqueos')]);
+  frame('Mi agenda', h('p', {}, 'Cargando…'));
+  const [{ hours }, { blocks }, settings] = await Promise.all([api('/api/chofer/horarios'), api('/api/chofer/bloqueos'), api('/api/chofer/ajustes')]);
   const byDay = DAYS.map((_, wd) => hours.filter((x) => x.weekday === wd).map((x) => ({ start: x.start, end: x.end })));
   const hoursOut = h('div', { 'aria-live': 'polite' });
   const daysBox = h('div', {});
@@ -275,10 +351,11 @@ async function renderHours() {
     } catch (err) { blkOut.replaceChildren(errorBox(err)); }
   }
 
-  frame('Horarios y bloqueos',
+  frame('Mi agenda',
+    scheduleCard(settings),
     h('section', { class: 'card' },
-      h('h2', {}, 'Días y horarios habituales'),
-      h('p', {}, 'Los pasajeros solo ven horarios de salida dentro de estas franjas, y el viaje tiene que terminar antes del cierre.'),
+      h('h2', {}, 'Días y horarios habituales (tu jornada)'),
+      h('p', {}, 'Los pasajeros solo ven salidas dentro de estas franjas, y el viaje tiene que terminar antes del cierre.'),
       daysBox, hoursOut,
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn-primary', onclick: saveHours }, 'Guardar horarios'))),
     h('section', { class: 'card' },
@@ -296,7 +373,8 @@ async function renderHours() {
       h('h2', {}, 'Bloqueos próximos'),
       h('div', { id: 'bloqueos-out', 'aria-live': 'polite' }),
       blocks.length ? h('ul', {}, blocks.map((b) => h('li', { class: 'msg' }, b.label, b.reason ? ` — ${b.reason}` : '', ' ',
-        h('button', { type: 'button', class: 'btn-small', onclick: async () => { await api(`/api/chofer/bloqueos/${b.id}`, { method: 'DELETE' }); renderHours(); } }, 'Quitar')))) : h('p', {}, 'No hay bloqueos.')));
+        h('button', { type: 'button', class: 'btn-small', onclick: async () => { await api(`/api/chofer/bloqueos/${b.id}`, { method: 'DELETE' }); renderHours(); } }, 'Quitar')))) : h('p', {}, 'No hay bloqueos.')),
+    settings.examples ? examplesCard() : null);
 }
 
 // ───────── Ajustes ─────────
@@ -323,7 +401,7 @@ async function renderSettings() {
         method: 'PUT',
         body: {
           businessName: v.businessName, businessPhone: v.businessPhone || null, driverPhone: v.driverPhone || null,
-          ratePerKm: Number(v.ratePerKm), marginMin: Number(v.marginMin), slotStepMin: Number(v.slotStepMin),
+          ratePerKm: Number(v.ratePerKm),
           minNoticeMin: Number(v.minNoticeMin), holdMin: Number(v.holdMin), horizonDays: Number(v.horizonDays),
         },
       });
@@ -342,10 +420,7 @@ async function renderSettings() {
     mpCard(s.mercadopago),
     h('form', { class: 'card', onsubmit: submit, novalidate: true },
       ...field('ratePerKm', 'Tarifa por kilómetro ($)', 'El precio de cada viaje es kilómetros × esta tarifa.', { type: 'number', min: '1', step: '1', inputmode: 'numeric' }),
-      ...field('marginMin', 'Margen entre viajes (minutos)', 'Tiempo libre que se reserva después de cada viaje para volver o prepararse.', { type: 'number', min: '0', step: '5', inputmode: 'numeric' }),
-      h('label', { for: 'slotStepMin' }, 'Cada cuánto se ofrecen horarios de salida'),
-      h('select', { id: 'slotStepMin', onchange: (e) => { v.slotStepMin = e.target.value; } },
-        [15, 20, 30, 60].map((n) => h('option', { value: n, selected: Number(v.slotStepMin) === n }, n === 60 ? 'Cada 1 hora' : `Cada ${n} minutos`))),
+      h('p', { class: 'hint' }, 'El margen entre viajes, la base de salida y cada cuánto se ofrecen salidas están en "Mi agenda".'),
       ...field('minNoticeMin', 'Anticipación mínima (minutos)', 'No se puede reservar un viaje que sale antes de este tiempo.', { type: 'number', min: '0', step: '15', inputmode: 'numeric' }),
       ...field('holdMin', 'Tiempo para pagar (minutos)', 'Mientras el pasajero paga, el horario queda retenido este tiempo (entre 5 y 60).', { type: 'number', min: '5', max: '60', inputmode: 'numeric' }),
       ...field('horizonDays', 'Días hacia adelante que se pueden reservar', null, { type: 'number', min: '1', max: '365', inputmode: 'numeric' }),

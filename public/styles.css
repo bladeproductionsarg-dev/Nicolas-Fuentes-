@@ -72,7 +72,7 @@ main.wrap { padding-top: 1.75rem; padding-bottom: 3rem; }
 .steps { color: var(--ink-3); font-size: .9375rem; margin-bottom: .25rem; }
 
 /* Indicador de pasos (secuencia real) */
-.stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: 0 0 1.5rem; padding: 0; list-style: none; }
+.stepper { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: .5rem; margin: 0 0 1.5rem; padding: 0; list-style: none; }
 .stepper li { font-size: .8125rem; color: var(--ink-3); padding-top: .65rem; position: relative; }
 .stepper li::before, .stepper li::after { content: ""; position: absolute; top: 0; left: 0; height: 4px; border-radius: 4px; }
 .stepper li::before { right: 0; background: var(--line); }
@@ -297,3 +297,5 @@ main, .card { overflow-wrap: anywhere; }
 .leaflet-tooltip-top.map-label::before { border-top-color: var(--ink); }
 .leaflet-tooltip-top.map-label-dest::before { border-top-color: var(--accent); }
 .leaflet-container { font-family: "Plex", system-ui, sans-serif; }
+.center { text-align: center; }
+.chip + .chip { margin-top: -.5rem; }
