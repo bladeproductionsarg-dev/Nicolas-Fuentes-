@@ -150,7 +150,7 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
   const combo = h('div', { class: 'combo' }, input, list);
   const root = h('div', { class: 'field' },
     h('label', { for: id }, label),
-    h('p', { class: 'hint', id: `${id}-hint` }, hint || 'Escribí la calle y el número, y elegí la dirección correcta de la lista.'),
+    h('p', { class: 'hint', id: `${id}-hint` }, hint || 'Escribí calle y número (y la localidad si no aparece, por ejemplo: San Martín 100, Morón) y elegí la dirección de la lista.'),
     combo, pickedBox, status, error);
 
   function close() {

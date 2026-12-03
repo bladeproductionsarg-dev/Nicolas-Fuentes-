@@ -46,7 +46,7 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
     if (!/\d/.test(street)) return [];
     const localidad = rest.join(' ').trim();
     const lists = await Promise.all(provinces.map((prov) => {
-      const q = new URLSearchParams({ direccion: street.trim(), provincia: prov, max: '10', aplanar: 'true', campos: 'completo' });
+      const q = new URLSearchParams({ direccion: street.trim(), provincia: prov, max: '80', aplanar: 'true', campos: 'completo' });
       if (localidad.length >= 3) q.set('localidad', localidad);
       return getJson(`${GEOREF}?${q}`).then((d) => d.direcciones || []).catch(() => []);
     }));
@@ -69,8 +69,12 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
         const loc = d.localidad_nombre || d.localidad_censal_nombre || d.departamento_nombre;
         const zona = d.provincia_id === '02' ? `${titleCase(loc)}, CABA` : [titleCase(loc), d.departamento_nombre && d.departamento_nombre !== loc ? titleCase(d.departamento_nombre) : null, 'Buenos Aires'].filter(Boolean).join(', ');
         return { main: `${calle} ${altura}`, secondary: zona, lat: d.lat, lng: d.lon, precise: true };
-      });
+      })
+      // Primero las más cercanas a la zona de servicio (el AMBA por defecto).
+      .sort((x, y) => dist2(x) - dist2(y));
   }
+  const dist2 = (p) => (p.lat - center.lat) ** 2 + ((p.lng - center.lng) * Math.cos((center.lat * Math.PI) / 180)) ** 2;
+  const shortArea = (txt) => String(txt || '').replace(/Ciudad Autónoma de Buenos Aires/gi, 'CABA');
 
   async function photon(query) {
     const q = new URLSearchParams({ q: query, limit: '8', lat: String(center.lat), lon: String(center.lng), bbox: '-73.6,-55.1,-53.6,-21.7' });
@@ -84,7 +88,8 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
         const streetLine = p.street ? `${p.street}${p.housenumber ? ` ${p.housenumber}` : ''}` : null;
         const town = p.city || p.district || p.locality || p.county;
         const main = p.housenumber && !p.name ? streetLine : p.name || streetLine;
-        const secondary = [p.name && streetLine ? streetLine : null, town, p.state].filter(Boolean).join(', ');
+        const parts = [p.name && streetLine ? streetLine : null, town, p.state].filter(Boolean).map(shortArea);
+        const secondary = parts.filter((x, i) => parts.indexOf(x) === i).join(', ');
         return { main, secondary, lat, lng, precise: Boolean(p.housenumber) || !isStreet };
       })
       .filter((x) => x.main);
@@ -97,10 +102,14 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
       const [a, b] = await Promise.all([georef(q), /\d/.test(q.split(',')[0]) ? Promise.resolve([]) : photon(q)]);
       const seen = new Set();
       const out = [];
+      const kept = [];
       for (const x of [...a, ...b]) {
         const key = `${x.main}|${x.secondary}`.toLowerCase();
         if (seen.has(key)) continue;
+        // Mismo lugar con varias entradas (por ejemplo, las puertas de un hospital): se muestra una sola.
+        if (kept.some((k) => k.main === x.main && Math.abs(k.lat - x.lat) < 0.004 && Math.abs(k.lng - x.lng) < 0.004)) continue;
         seen.add(key);
+        kept.push(x);
         out.push({ id: makeId({ label: `${x.main}, ${x.secondary}`, lat: x.lat, lng: x.lng, precise: x.precise }), main: x.main, secondary: x.secondary });
         if (out.length === 6) break;
       }
