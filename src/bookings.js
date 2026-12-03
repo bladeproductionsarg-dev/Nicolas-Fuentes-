@@ -446,6 +446,8 @@ export async function bookingPublicView(deps, b) {
     arrival: formatTime(b.end_at),
     origin: b.origin_label,
     destination: b.dest_label,
+    destLat: b.dest_lat,
+    destLng: b.dest_lng,
     distanceKm: b.distance_km === null ? null : Number(b.distance_km),
     durationMin: b.duration_min,
     rateLabel: b.rate_per_km === null ? null : formatArs(b.rate_per_km),

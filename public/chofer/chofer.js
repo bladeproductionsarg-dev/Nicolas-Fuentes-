@@ -59,9 +59,15 @@ const PAY = {
   refunded: ['err', 'Pago devuelto'],
 };
 
-function mapsUrl(t) {
-  const q = t.originLat && t.originLng ? `${t.originLat},${t.originLng}` : t.origin;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+// Google Maps con indicaciones en auto. Se usan las coordenadas exactas si las hay; si no, la dirección escrita.
+const placeOf = (lat, lng, label) => (lat != null && lng != null ? `${lat},${lng}` : label);
+/** Desde donde está el chofer hasta el punto donde busca al pasajero. */
+function pickupUrl(t) {
+  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(placeOf(t.originLat, t.originLng, t.origin))}`;
+}
+/** El viaje completo: A = buscar al pasajero, B = dejarlo. */
+function tripUrl(t) {
+  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(placeOf(t.originLat, t.originLng, t.origin))}&destination=${encodeURIComponent(placeOf(t.destLat, t.destLng, t.destination))}`;
 }
 
 function tripCard(t, { next = false, onChange } = {}) {
@@ -82,8 +88,9 @@ function tripCard(t, { next = false, onChange } = {}) {
       h('dt', {}, 'Celular'), h('dd', {}, t.passengerPhoneLabel),
       t.notes ? [h('dt', {}, 'Notas'), h('dd', {}, t.notes)] : null),
     h('div', { class: 'btns' },
+      h('a', { class: 'btn', href: pickupUrl(t), target: '_blank', rel: 'noopener' }, icon('map'), 'Ir a buscarlo'),
+      h('a', { class: 'btn', href: tripUrl(t), target: '_blank', rel: 'noopener' }, icon('map'), 'Ver recorrido'),
       h('a', { class: 'btn', href: `tel:+${t.passengerPhone}` }, icon('phone'), 'Llamar'),
-      h('a', { class: 'btn', href: mapsUrl(t), target: '_blank', rel: 'noopener' }, icon('map'), 'Mapa'),
       h('a', { class: 'btn', href: `https://wa.me/${t.passengerPhone}`, target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'),
       onChange && t.status !== 'cancelled' ? h('button', {
         type: 'button', class: 'btn-danger',
