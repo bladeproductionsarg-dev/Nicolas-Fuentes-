@@ -265,8 +265,13 @@ export function routeMap(el) {
     dest: { radius: 9, color: '#ffffff', weight: 3, fillColor: '#3b5b7a', fillOpacity: 1 },
   };
 
-  async function ensure() {
-    if (map) return map;
+  let creating = null;
+  // Una sola creación aunque se pidan varios puntos a la vez (al volver a esta pantalla).
+  function ensure() {
+    creating ||= create();
+    return creating;
+  }
+  async function create() {
     L = await loadLeaflet();
     if (!L) return null;
     el.hidden = false;
