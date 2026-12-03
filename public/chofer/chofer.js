@@ -351,7 +351,7 @@ async function renderSettings() {
       h('h2', {}, 'Conexiones'),
       h('ul', {},
         h('li', {}, 'Mapas: ', h('strong', {}, INTEG.maps[s.integrations.maps])),
-        h('li', {}, 'Pagos: ', h('strong', {}, s.mercadopago?.connected || s.mercadopago?.usingAgencyToken ? 'Mercado Pago' : INTEG.payments.demo)),
+        h('li', {}, 'Pagos: ', h('strong', {}, !s.mercadopago?.simulated && (s.mercadopago?.connected || s.mercadopago?.usingAgencyToken) ? 'Mercado Pago' : INTEG.payments.demo)),
         h('li', {}, 'Mensajes al pasajero: ', h('strong', {}, INTEG.messaging[s.integrations.messaging])),
         h('li', {}, 'Avisos al chofer: ', h('strong', {}, 'Notificación web')))));
 }
@@ -360,6 +360,21 @@ async function renderSettings() {
 function mpCard(st) {
   if (!st) return null;
   const box = h('section', { class: 'card' }, h('h2', {}, 'Cobros con Mercado Pago'));
+  if (st.canSimulate) {
+    const toggle = async (on, btn) => {
+      btn.disabled = true;
+      await api('/api/chofer/pagos-simulados', { method: 'POST', body: { on } }).catch(() => {});
+      setView('ajustes', false);
+    };
+    box.append(st.simulated
+      ? h('div', { class: 'notice info' },
+        h('strong', {}, 'Pago simulado activado'),
+        h('p', {}, 'Los pasajeros ven una pantalla de pago de prueba y la reserva se confirma sin cobrar. Sirve para mostrar la página.'),
+        h('button', { type: 'button', class: 'btn-small', onclick: (e) => toggle(false, e.currentTarget) }, 'Cobrar con Mercado Pago'))
+      : h('div', { class: 'notice' },
+        h('p', {}, 'Para mostrar la página sin cobrar, activá el pago simulado.'),
+        h('button', { type: 'button', class: 'btn-small', onclick: (e) => toggle(true, e.currentTarget) }, 'Activar pago simulado')));
+  }
   if (st.connected) {
     box.append(
       h('p', {}, h('span', { class: 'pill ok' }, 'Conectado'), ' ', st.nickname ? `Cuenta: ${st.nickname}.` : '', st.live === false ? ' (modo prueba)' : ''),

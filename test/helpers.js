@@ -21,6 +21,8 @@ export async function startEnv({ cfgOverrides = {}, payments, mpFetch, messenger
   await pg.createDatabase('reservas');
   const db = createPool(`postgres://test:test@localhost:${port}/reservas`);
   await migrate(db);
+  // Las pruebas usan los proveedores que reciben; el pago simulado se prueba aparte.
+  await db.query('UPDATE settings SET simulated_payments = false WHERE id = 1');
 
   // Miércoles 2 de diciembre de 2026, 12:00 hora argentina.
   setNow('2026-12-02T15:00:00Z');

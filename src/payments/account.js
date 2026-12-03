@@ -67,7 +67,8 @@ export function createMpAccount({ db, cfg, fetchImpl = fetch }) {
     } catch { /* sin nombre */ }
     await db.query(
       `UPDATE settings SET mp_user_id = $1, mp_nickname = COALESCE($2, mp_nickname), mp_access_token = $3, mp_refresh_token = $4,
-              mp_expires_at = $5, mp_live = $6, mp_connected_at = COALESCE(mp_connected_at, now()) WHERE id = 1`,
+              mp_expires_at = $5, mp_live = $6, mp_connected_at = COALESCE(mp_connected_at, now()),
+              simulated_payments = false WHERE id = 1`,
       [String(t.user_id ?? ''), nickname, vault.seal(t.access_token), t.refresh_token ? vault.seal(t.refresh_token) : null,
         new Date(Date.now() + (Number(t.expires_in) || 15552000) * 1000), t.live_mode !== false],
     );

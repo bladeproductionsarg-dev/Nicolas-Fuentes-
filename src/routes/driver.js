@@ -35,8 +35,19 @@ export function driverRoutes(deps, auth) {
   r.use('/api/chofer', auth.requireDriver);
 
   // ── Cuenta de Mercado Pago del cliente (OAuth) ──
+  const mpStatus = async () => ({
+    ...(await deps.mpAccount.status()),
+    simulated: await deps.payments.simulated(),
+    canSimulate: cfg.appEnv !== 'production',
+  });
   r.get('/api/chofer/mercadopago', wrap(async (req, res) => {
-    res.json(await deps.mpAccount.status());
+    res.json(await mpStatus());
+  }));
+  // Pago simulado para mostrar la página sin cobrar (no disponible en producción).
+  r.post('/api/chofer/pagos-simulados', wrap(async (req, res) => {
+    if (cfg.appEnv === 'production') return res.status(400).json({ error: 'not_allowed', message: 'En producción siempre se cobra con Mercado Pago.' });
+    await db.query('UPDATE settings SET simulated_payments = $1 WHERE id = 1', [req.body?.on === true]);
+    res.json(await mpStatus());
   }));
   // Navegación (no fetch): lleva al cliente a Mercado Pago para que autorice.
   r.get('/api/chofer/mercadopago/conectar', wrap(async (req, res) => {
@@ -44,7 +55,7 @@ export function driverRoutes(deps, auth) {
   }));
   r.post('/api/chofer/mercadopago/desconectar', wrap(async (req, res) => {
     await deps.mpAccount.disconnect();
-    res.json(await deps.mpAccount.status());
+    res.json(await mpStatus());
   }));
 
   // ── Notificaciones web al celular del chofer ──
@@ -171,7 +182,7 @@ export function driverRoutes(deps, auth) {
   }));
 
   r.get('/api/chofer/ajustes', wrap(async (req, res) => {
-    res.json({ ...settingsView(await getSettings(db), cfg), mercadopago: await deps.mpAccount.status() });
+    res.json({ ...settingsView(await getSettings(db), cfg), mercadopago: await mpStatus() });
   }));
 
   r.put('/api/chofer/ajustes', wrap(async (req, res) => {

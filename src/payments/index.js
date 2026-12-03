@@ -16,13 +16,21 @@ export const PAYMENT_METHOD_LABELS = {
 export function createPayments(cfg, db, account, { mpFactory = createMercadoPago } = {}) {
   const mp = mpFactory(cfg, { getToken: () => account.token() });
   const demo = createDemoPayments(cfg, db);
+  const simulated = async () => {
+    if (cfg.appEnv === 'production') return false;
+    const { rows } = await db.query('SELECT simulated_payments FROM settings WHERE id = 1');
+    return Boolean(rows[0]?.simulated_payments);
+  };
   return {
     mp,
     demo,
+    simulated,
     async live() {
+      if (await simulated()) return false;
       return Boolean(await account.token());
     },
     async active() {
+      if (await simulated()) return demo;
       if (await account.token()) return mp;
       if (cfg.appEnv !== 'production') return demo;
       throw new AppError(503, 'payment_unavailable', 'Todavía no se pueden recibir pagos. Probá de nuevo más tarde.');
