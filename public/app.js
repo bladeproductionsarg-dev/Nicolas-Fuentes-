@@ -419,7 +419,7 @@ function renderReview() {
       h('h3', {}, 'Tus datos de contacto'),
       h('label', { for: 'nombre' }, 'Nombre y apellido'), name, nameErr,
       h('label', { for: 'cel' }, 'Celular'),
-      h('p', { class: 'hint', id: 'cel-hint' }, 'Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789. Te avisamos por WhatsApp.'),
+      h('p', { class: 'hint', id: 'cel-hint' }, `Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789.${config.demo?.messaging ? ' El chofer lo usa para comunicarse con vos.' : ' Te avisamos por WhatsApp.'}`),
       phone, phoneErr,
       h('h3', {}, 'Pago'),
       h('p', {}, methods.length === 1 ? `Pagás con ${methods[0].label}.` : 'Medios de pago disponibles:'),
@@ -502,21 +502,32 @@ async function renderStatus() {
       h('h1', { 'data-focus': true }, 'Tu viaje está reservado'),
       h('p', {}, 'Tu código de reserva es'),
       h('p', {}, h('span', { class: 'code' }, b.code)),
-      h('p', {}, 'Te mandamos los datos por WhatsApp. Guardá este código.'));
+      h('p', {}, config.demo?.messaging ? 'El chofer ya recibió tu reserva. Guardá este código o esta página.' : 'Te mandamos los datos por WhatsApp. Guardá este código.'));
     if (sameAsState) { state = { month: state.month }; save(); }
   } else if (b.status === 'conflict') {
     head = h('div', { class: 'notice warn' },
       h('strong', { 'data-focus': true }, 'Recibimos tu pago, pero ese horario ya no está disponible'),
       h('p', {}, 'Otra persona reservó el mismo horario mientras se acreditaba tu pago. No hace falta que hagas nada: el chofer se va a comunicar con vos para ofrecerte otro horario o devolverte el dinero.'),
       h('p', {}, 'Tu código es ', h('strong', {}, b.code), '.'), contact);
-  } else if (b.paymentStatus === 'pending' || (b.status === 'hold' && returned && b.paymentStatus === 'none')) {
+  } else if (b.paymentStatus === 'pending') {
     keepPolling = true;
     head = h('div', { class: 'card big-status' },
       h('div', { class: 'spinner', 'aria-hidden': 'true' }),
       h('h1', { 'data-focus': true }, 'Estamos verificando tu pago'),
       h('p', {}, 'Puede tardar unos minutos. No hace falta que pagues de nuevo.'),
-      h('p', {}, 'Podés cerrar esta página: cuando se acredite te avisamos por WhatsApp.'),
+      h('p', {}, config.demo?.messaging ? 'Esta página se actualiza sola cuando se acredita. Guardá el link para volver a verla.' : 'Podés cerrar esta página: cuando se acredite te avisamos por WhatsApp.'),
       b.holdExpiresLabel ? h('p', {}, h('strong', {}, `Tu horario está guardado hasta las ${b.holdExpiresLabel} h.`)) : null);
+  } else if (b.status === 'hold' && returned && b.paymentStatus === 'none') {
+    // Volvió de Mercado Pago pero el pago no llegó: o todavía se está acreditando, o no lo completó.
+    keepPolling = true;
+    head = h('div', {},
+      h('div', { class: 'card big-status' },
+        h('div', { class: 'spinner', 'aria-hidden': 'true' }),
+        h('h1', { 'data-focus': true }, 'Todavía no recibimos tu pago'),
+        h('p', {}, 'Si ya pagaste, esperá un momento: esta página se actualiza sola.'),
+        h('p', {}, 'Si no llegaste a completar el pago, podés intentarlo de nuevo.'),
+        b.holdExpiresLabel ? h('p', {}, h('strong', {}, `Tu horario está guardado hasta las ${b.holdExpiresLabel} h.`)) : null),
+      h('div', { class: 'actions' }, retryBtn(`Pagar ${b.totalLabel}`), changeBtn));
   } else if (b.status === 'hold' && b.paymentStatus === 'rejected') {
     head = h('div', {},
       h('div', { class: 'notice err' },
