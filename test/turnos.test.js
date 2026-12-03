@@ -128,3 +128,16 @@ test('al pagar se revalida contra la agenda vigente', async () => {
   assert.equal(r.data.error, 'not_available');
   assert.ok(r.data.suggestions.length > 0);
 });
+
+test('colchón por contratiempos: +40 % con mínimo de 5 min sobre los tiempos del mapa (no sobre los de prueba)', async () => {
+  const set = (body) => env.call('PUT', '/api/chofer/ajustes', body, { cookie });
+  assert.equal((await set({ bufferPct: 40, bufferMin: 5 })).status, 200);
+  // Direcciones de demostración: el mapa da un tiempo y se le suma el colchón.
+  const r = await env.call('POST', '/api/quote', { originId: 'demo-1', destinationId: 'demo-4', date: DAY_EMPTY });
+  const { driveMin, durationMin } = r.data.quote;
+  assert.equal(durationMin, driveMin + Math.max(5, Math.ceil(driveMin * 0.4)));
+  // Los lugares de prueba conservan sus tiempos exactos (los ejemplos siguen dando igual).
+  assert.equal((await slotsFor(DAY_EMPTY, 'ana', 'muni')).data.quote.durationMin, 10);
+  assert.ok((await slotsFor(DAY_A, 'cerca', 'club')).times.includes('08:30'));
+  await set({ bufferPct: 0, bufferMin: 0 });
+});

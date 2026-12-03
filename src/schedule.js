@@ -22,6 +22,17 @@ import {
 export const UNKNOWN_LEG_MIN = 30;
 
 const MS_MIN = 60000;
+
+/**
+ * Tiempo de manejo previsto: lo que da el mapa más un colchón por contratiempos
+ * (porcentaje configurable, con un mínimo de minutos). Los tiempos de los lugares de prueba
+ * ya son los definitivos y no llevan colchón.
+ */
+export function withBuffer(settings, rawMin, { test = false } = {}) {
+  if (!rawMin || test) return rawMin;
+  const extra = Math.max(settings.buffer_min ?? 0, Math.ceil((rawMin * (settings.buffer_pct ?? 0)) / 100));
+  return rawMin + extra;
+}
 const overlaps = (aStart, aEnd, bStart, bEnd) => aStart < bEnd && bStart < aEnd;
 const pt = (lat, lng) => (lat == null || lng == null ? null : { lat: Number(lat), lng: Number(lng) });
 
@@ -71,7 +82,7 @@ export async function loadDay(db, date, { excludeBookingId = null } = {}) {
  * y desde el nuevo destino hasta la búsqueda de cada viaje del día.
  */
 export async function computeLegs(maps, day, origin, dest, memo = new Map()) {
-  const travel = (a, b) => travelMinutes(maps, a, b, memo);
+  const travel = (a, b) => travelMinutes(maps, a, b, memo, day.settings);
   const legs = { fromBase: 0, toNew: new Map(), toNext: new Map(), estimated: false };
   const jobs = [];
   if (day.base) jobs.push(travel(day.base, origin).then((m) => { legs.fromBase = m; }));
@@ -85,14 +96,14 @@ export async function computeLegs(maps, day, origin, dest, memo = new Map()) {
   return legs;
 }
 
-async function travelMinutes(maps, a, b, memo) {
+async function travelMinutes(maps, a, b, memo, settings) {
   if (Math.abs(a.lat - b.lat) < 5e-4 && Math.abs(a.lng - b.lng) < 5e-4) return 0; // mismo lugar (~50 m)
   const key = `${a.lat.toFixed(5)},${a.lng.toFixed(5)}>${b.lat.toFixed(5)},${b.lng.toFixed(5)}`;
   if (!memo.has(key)) {
     memo.set(key, (async () => {
       let r;
       try { r = await maps.route(a, b); } catch { r = { ok: false }; }
-      if (r.ok) return Math.max(1, Math.ceil(r.durationSeconds / 60));
+      if (r.ok) return withBuffer(settings, Math.max(1, Math.ceil(r.durationSeconds / 60)), { test: r.test });
       if (r.code === 'same_place') return 0;
       memo.delete(key);
       throw new AppError(503, 'travel_unavailable', 'No pudimos calcular el tiempo de manejo entre los viajes de ese día. Probá de nuevo en un momento.');

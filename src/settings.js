@@ -17,6 +17,8 @@ const EDITABLE = {
   driver_phone: (v) => v === null || (typeof v === 'string' && /^\d{10,15}$/.test(v)),
   rate_per_km: (v) => Number.isFinite(v) && v > 0 && v < 1e7,
   margin_min: (v) => Number.isInteger(v) && v >= 0 && v <= 240,
+  buffer_pct: (v) => Number.isInteger(v) && v >= 0 && v <= 200,
+  buffer_min: (v) => Number.isInteger(v) && v >= 0 && v <= 60,
   slot_step_min: (v) => [15, 20, 30, 60].includes(v),
   min_notice_min: (v) => Number.isInteger(v) && v >= 0 && v <= 7 * 24 * 60,
   hold_min: (v) => Number.isInteger(v) && v >= 5 && v <= 60,

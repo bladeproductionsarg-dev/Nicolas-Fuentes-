@@ -234,7 +234,7 @@ const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', '
 
 /** Cómo se calculan los turnos: base de salida, margen operativo y cada cuánto se ofrecen salidas. */
 function scheduleCard(s) {
-  const v = { marginMin: s.marginMin, slotStepMin: s.slotStepMin };
+  const v = { marginMin: s.marginMin, slotStepMin: s.slotStepMin, bufferPct: s.bufferPct, bufferMin: s.bufferMin };
   const out = h('div', { 'aria-live': 'polite' });
   const baseOut = h('div', { 'aria-live': 'polite' });
   const current = h('p', {}, 'Base actual: ', h('strong', {}, s.base?.label || 'sin cargar (el primer viaje se calcula desde el inicio de la jornada)'));
@@ -253,18 +253,25 @@ function scheduleCard(s) {
   async function save(e) {
     e.preventDefault();
     try {
-      await api('/api/chofer/ajustes', { method: 'PUT', body: { marginMin: Number(v.marginMin), slotStepMin: Number(v.slotStepMin) } });
+      await api('/api/chofer/ajustes', { method: 'PUT', body: { marginMin: Number(v.marginMin), slotStepMin: Number(v.slotStepMin), bufferPct: Number(v.bufferPct), bufferMin: Number(v.bufferMin) } });
       out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Guardado. Los horarios que ven los pasajeros ya se calculan con estos valores.'));
     } catch (err) { out.replaceChildren(errorBox(err)); }
   }
   return h('section', { class: 'card' },
     h('h2', {}, 'Cómo se calculan tus turnos'),
-    h('p', {}, 'Un horario se ofrece solo si llegás a buscar al pasajero (terminás el viaje anterior, sumás el margen y el manejo hasta su dirección) y si después llegás a tu reserva siguiente. Los tiempos de manejo se calculan por calles para cada recorrido.'),
+    h('p', {}, 'Un horario se ofrece solo si llegás a buscar al pasajero (terminás el viaje anterior, sumás el margen y el manejo hasta su dirección) y si después llegás a tu reserva siguiente. Los tiempos de manejo se calculan por calles para cada recorrido, con un colchón por contratiempos.'),
     current, base.el, baseOut,
     h('form', { onsubmit: save, novalidate: true },
       h('label', { for: 'marginMin' }, 'Margen operativo por viaje (minutos)'),
       h('p', { class: 'hint' }, 'Tiempo extra después de dejar a cada pasajero (demoras, estacionar, cobrar). Se suma una sola vez por viaje.'),
       h('input', { id: 'marginMin', type: 'number', min: '0', max: '240', step: '1', inputmode: 'numeric', value: v.marginMin, oninput: (e) => { v.marginMin = e.target.value; } }),
+      h('h3', {}, 'Colchón por contratiempos'),
+      h('p', { class: 'hint' }, 'Se suma a cada tiempo de manejo que da el mapa (con el pasajero y yendo a buscarlo), por tránsito o demoras. Ejemplo con 40 % y mínimo 5: un viaje de 25 min se calcula como 35; uno de 10 min, como 15.'),
+      h('div', { class: 'grid2' },
+        h('div', {}, h('label', { for: 'bufferPct' }, 'Porcentaje extra (%)'),
+          h('input', { id: 'bufferPct', type: 'number', min: '0', max: '200', step: '5', inputmode: 'numeric', value: v.bufferPct, oninput: (e) => { v.bufferPct = e.target.value; } })),
+        h('div', {}, h('label', { for: 'bufferMin' }, 'Mínimo (minutos)'),
+          h('input', { id: 'bufferMin', type: 'number', min: '0', max: '60', step: '1', inputmode: 'numeric', value: v.bufferMin, oninput: (e) => { v.bufferMin = e.target.value; } }))),
       h('label', { for: 'slotStepMin' }, 'Los pasajeros ven salidas cada'),
       h('select', { id: 'slotStepMin', onchange: (e) => { v.slotStepMin = e.target.value; } },
         [15, 20, 30, 60].map((n) => h('option', { value: n, selected: Number(v.slotStepMin) === n }, n === 60 ? '1 hora' : `${n} minutos`))),

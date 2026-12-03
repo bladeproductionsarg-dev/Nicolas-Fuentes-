@@ -278,7 +278,9 @@ async function renderSlots() {
     h('h3', {}, 'Tu viaje'),
     h('dl', { class: 'summary' },
       row('Distancia por calles', kmLabel(q.distanceKm)),
-      row('Duración estimada en auto', durationLabel(q.durationMin)),
+      row('Duración estimada en auto', q.durationMin > q.driveMin
+        ? `${durationLabel(q.driveMin)} (calculamos hasta ${durationLabel(q.durationMin)} por si hay tránsito)`
+        : durationLabel(q.durationMin)),
       row('Tarifa', `${money(q.ratePerKm)} por km`),
       row('Precio total', money(q.total), 'total')));
 

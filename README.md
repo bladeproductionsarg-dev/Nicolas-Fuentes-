@@ -87,6 +87,10 @@ Un horario de la grilla (cada 30 minutos, configurable) se ofrece solo si:
 2. **Llega al viaje siguiente:** hora pedida + duración del viaje + margen + manejo hasta la siguiente búsqueda
    ≤ hora de esa reserva.
 
+Cada tiempo de manejo que da el mapa (con el pasajero y yendo a buscarlo) lleva un **colchón por contratiempos**:
++40 % con un mínimo de 5 minutos (configurable en Mi agenda). Un viaje de 25 minutos se calcula como 35; uno de
+10, como 15. Los tiempos de los lugares de prueba ya son definitivos y no llevan colchón.
+
 Además el viaje tiene que terminar dentro de la jornada y no puede pisar un bloqueo. Cuentan los viajes
 confirmados (web y cargados a mano) y las retenciones de pago vigentes. Todo se calcula en minutos; la duración
 es la real (un viaje de 10 minutos dura 10). El margen se aplica una vez por viaje y, junto con la base de salida,

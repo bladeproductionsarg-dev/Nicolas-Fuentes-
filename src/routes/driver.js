@@ -198,7 +198,7 @@ export function driverRoutes(deps, auth) {
         patch.driver_phone = p;
       }
     }
-    for (const [k, col] of [['ratePerKm', 'rate_per_km'], ['marginMin', 'margin_min'], ['slotStepMin', 'slot_step_min'], ['minNoticeMin', 'min_notice_min'], ['holdMin', 'hold_min'], ['horizonDays', 'horizon_days']]) {
+    for (const [k, col] of [['ratePerKm', 'rate_per_km'], ['marginMin', 'margin_min'], ['bufferPct', 'buffer_pct'], ['bufferMin', 'buffer_min'], ['slotStepMin', 'slot_step_min'], ['minNoticeMin', 'min_notice_min'], ['holdMin', 'hold_min'], ['horizonDays', 'horizon_days']]) {
       if (k in b) patch[col] = Number(b[k]);
     }
     try {
@@ -295,7 +295,7 @@ export function driverRoutes(deps, auth) {
 }
 
 const FIELD_LABELS = {
-  business_name: 'Nombre del servicio', rate_per_km: 'Tarifa por kilómetro', margin_min: 'Margen entre viajes',
+  business_name: 'Nombre del servicio', rate_per_km: 'Tarifa por kilómetro', margin_min: 'Margen entre viajes', buffer_pct: 'Colchón por contratiempos (%)', buffer_min: 'Colchón mínimo (minutos)',
   slot_step_min: 'Intervalo de horarios', min_notice_min: 'Anticipación mínima', hold_min: 'Tiempo para pagar', horizon_days: 'Días hacia adelante',
 };
 
@@ -333,6 +333,8 @@ function settingsView(s, cfg) {
     driverPhoneLabel: formatPhone(s.driver_phone || cfg.driverPhone),
     ratePerKm: Number(s.rate_per_km),
     marginMin: s.margin_min,
+    bufferPct: s.buffer_pct,
+    bufferMin: s.buffer_min,
     base: s.base_label ? { label: s.base_label, lat: s.base_lat, lng: s.base_lng } : null,
     examples: cfg.appEnv !== 'production',
     slotStepMin: s.slot_step_min,

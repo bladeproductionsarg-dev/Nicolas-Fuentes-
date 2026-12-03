@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { tx, EXCLUSION_VIOLATION } from './db.js';
 import { getSettings } from './settings.js';
 import { expireHolds } from './availability.js';
-import { checkTrip, lockAgenda, routeAvailability, REASON_MESSAGES, suggestion } from './schedule.js';
+import { checkTrip, lockAgenda, routeAvailability, REASON_MESSAGES, suggestion, withBuffer } from './schedule.js';
 import { enqueueNotifications, dispatchPending } from './messaging/index.js';
 import {
   now as clockNow, localToDate, localParts, addMinutes, formatLongDate, formatTime, formatArs,
@@ -61,21 +61,22 @@ export async function createQuote({ db, maps }, { originId, destinationId, sessi
     if (!r.ok && r.code === 'not_precise') throw new AppError(422, 'not_precise', `A la dirección ${label} le falta la altura (el número de la calle). Escribí calle y número, por ejemplo "San Martín 100", y elegila de la lista.`, { field });
     if (!r.ok) throw new AppError(422, 'not_found', `No encontramos la dirección ${label}. Revisá cómo está escrita y elegila de la lista.`, { field });
   }
+  const settings = await getSettings(db);
   const route = await maps.route(o.place, d.place);
   if (!route.ok) {
     if (route.code === 'same_place') throw new AppError(422, 'same_place', 'La dirección de partida y la de destino son la misma. Corregí una de las dos.', { field: 'destination' });
     throw new AppError(422, 'no_route', 'No pudimos calcular un recorrido en auto entre esas dos direcciones. Revisá que las dos sean correctas.', { field: 'destination' });
   }
-  const settings = await getSettings(db);
   const km = round1(route.distanceMeters / 1000);
-  // Duración real en minutos: un viaje de 10 minutos dura 10 minutos (no se redondea a la grilla).
-  const durationMin = Math.max(1, Math.ceil(route.durationSeconds / 60));
+  // Duración en minutos (no se redondea a la grilla): lo que da el mapa más el colchón por contratiempos.
+  const driveMin = Math.max(1, Math.ceil(route.durationSeconds / 60));
+  const durationMin = withBuffer(settings, driveMin, { test: route.test });
   const rate = Number(settings.rate_per_km);
   const total = Math.round(km * rate);
   const { rows } = await db.query(
-    `INSERT INTO quotes (origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng, distance_km, duration_min, rate_per_km, total_ars, maps_provider, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-    [o.place.label, o.place.lat, o.place.lng, d.place.label, d.place.lat, d.place.lng, km, durationMin, rate, total, maps.name, addMinutes(clockNow(), 45)],
+    `INSERT INTO quotes (origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng, distance_km, duration_min, rate_per_km, total_ars, maps_provider, expires_at, drive_min)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    [o.place.label, o.place.lat, o.place.lng, d.place.label, d.place.lat, d.place.lng, km, durationMin, rate, total, maps.name, addMinutes(clockNow(), 45), driveMin],
   );
   // El trazado del recorrido no se guarda: solo se usa para dibujarlo en el mapa.
   return { ...rows[0], path: route.path || null };
@@ -88,6 +89,7 @@ export function quoteView(q, settings) {
     destination: q.dest_label,
     distanceKm: Number(q.distance_km),
     durationMin: q.duration_min,
+    driveMin: q.drive_min ?? q.duration_min,
     ratePerKm: Number(q.rate_per_km),
     total: Number(q.total_ars),
     totalLabel: formatArs(q.total_ars),
