@@ -43,6 +43,8 @@ export function loadConfig(overrides = {}) {
       whatsappToken: env('WHATSAPP_TOKEN'),
       whatsappPhoneNumberId: env('WHATSAPP_PHONE_NUMBER_ID'),
       whatsappApiVersion: env('WHATSAPP_API_VERSION', 'v21.0'),
+      whatsappVerifyToken: env('WHATSAPP_VERIFY_TOKEN'),
+      whatsappAppSecret: env('WHATSAPP_APP_SECRET'),
       templateLang: env('WHATSAPP_TEMPLATE_LANG', 'es_AR'),
       templates: {
         'passenger:confirmed': env('WHATSAPP_TEMPLATE_PASSENGER_CONFIRMED', 'viaje_confirmado_pasajero'),

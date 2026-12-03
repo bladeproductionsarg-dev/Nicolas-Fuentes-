@@ -1,9 +1,10 @@
 import { routeAvailability } from '../schedule.js';
+import { applyWhatsAppStatuses, verifyMetaSignature } from '../messaging/index.js';
 import express from 'express';
 import { getMonthCalendar, getDaySlots, expireHolds } from '../availability.js';
 import { getSettings } from '../settings.js';
 import {
-  AppError, createQuote, quoteView, checkQuoteFit, createBookingAndCheckout, retryPayment,
+  AppError, createQuote, createRouteOptions, priceQuoteAt, quoteView, checkQuoteFit, createBookingAndCheckout, retryPayment,
   findBooking, bookingPublicView, reconcile, processPaymentId,
 } from '../bookings.js';
 import { PAYMENT_METHOD_LABELS } from '../payments/index.js';
@@ -79,6 +80,44 @@ export function publicRoutes(deps) {
     res.json({ quote: quoteView(quote, settings), availability, fit });
   }));
 
+  // Caminos posibles para el recorrido (por ejemplo, autopista con peaje o calles internas), cada uno con su
+  // precio (viaje + peajes) y los horarios que el chofer puede cumplir ese día con la duración de ese camino.
+  r.post('/api/routes', wrap(async (req, res) => {
+    const { originId, destinationId, sessionToken, date } = req.body || {};
+    if (!isValidDate(String(date || ''))) throw new AppError(400, 'date', 'Elegí el día del viaje.');
+    const options = await createRouteOptions(deps, { originId, destinationId, sessionToken });
+    const settings = await getSettings(db);
+    await expireHolds(db);
+    const out = [];
+    for (const q of options) {
+      const availability = await routeAvailability(deps, q, date);
+      // Si el peaje cambia según la franja horaria, cada horario lleva su propio total.
+      if (q.price.varies) {
+        for (const slot of availability.slots) {
+          const p = await priceQuoteAt(db, q, slot.time);
+          slot.total = p.total;
+          slot.toll = p.toll;
+        }
+      }
+      out.push({ quote: quoteView(q, settings), availability });
+    }
+    res.json({ options: out });
+  }));
+
+  // Importe final de un camino a una hora (para el resumen antes de pagar).
+  r.get('/api/quotes/:id/price', wrap(async (req, res) => {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new AppError(404, 'quote_missing', 'No encontramos la cotización.');
+    const time = String(req.query.time || '');
+    if (!isValidTime(time)) throw new AppError(400, 'time', 'Elegí un horario.');
+    const { rows: [q] } = await db.query('SELECT * FROM quotes WHERE id = $1', [req.params.id]);
+    if (!q) throw new AppError(404, 'quote_missing', 'No encontramos la cotización. Volvé a calcular el viaje.');
+    const p = await priceQuoteAt(db, q, time);
+    res.json({
+      trip: p.trip, toll: p.toll, total: p.total, pending: p.pending,
+      tolls: p.items.map((i) => ({ name: i.name, amount: i.amount })),
+    });
+  }));
+
   r.post('/api/bookings', wrap(async (req, res) => {
     const { quoteId, date, time, name, phone, replace } = req.body || {};
     validDateTime(date, time);
@@ -96,6 +135,18 @@ export function publicRoutes(deps) {
   r.post('/api/bookings/:code/retry', wrap(async (req, res) => {
     const { booking, checkout } = await retryPayment(deps, req.params.code, req.body?.t);
     res.json({ code: booking.code, holdExpiresAt: booking.hold_expires_at, checkoutUrl: checkout.redirectUrl });
+  }));
+
+  // Estados de entrega de WhatsApp (Meta). Verificación de la suscripción y firma de cada aviso.
+  r.get('/api/webhooks/whatsapp', (req, res) => {
+    const ok = req.query['hub.mode'] === 'subscribe' && cfg.messaging.whatsappVerifyToken && req.query['hub.verify_token'] === cfg.messaging.whatsappVerifyToken;
+    if (!ok) return res.sendStatus(403);
+    res.type('text/plain').send(String(req.query['hub.challenge'] || ''));
+  });
+  r.post('/api/webhooks/whatsapp', wrap(async (req, res) => {
+    if (!verifyMetaSignature(cfg.messaging.whatsappAppSecret, req.rawBody, req.get('x-hub-signature-256'))) return res.sendStatus(401);
+    await applyWhatsAppStatuses(db, req.body);
+    res.sendStatus(200);
   }));
 
   // Notificación de Mercado Pago. Se valida la firma y luego se consulta el pago en la API:

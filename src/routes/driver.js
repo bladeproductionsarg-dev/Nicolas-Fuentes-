@@ -273,17 +273,65 @@ export function driverRoutes(deps, auth) {
     const { rows } = await db.query(
       `SELECT n.*, b.code FROM notifications n JOIN bookings b ON b.id = n.booking_id ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
     );
+    // Qué falta para que los mensajes salgan de verdad (se muestra en el panel).
+    const missing = [];
+    if (messenger.name !== 'whatsapp') {
+      missing.push('WHATSAPP_TOKEN (token permanente de la app de Meta)', 'WHATSAPP_PHONE_NUMBER_ID (número de WhatsApp Business)',
+        'Plantillas aprobadas por Meta: viaje_confirmado_pasajero y viaje_confirmado_chofer');
+    }
+    if (messenger.name === 'whatsapp' && !cfg.messaging.whatsappVerifyToken) missing.push('WHATSAPP_VERIFY_TOKEN (para recibir la confirmación de entrega)');
+    const s2 = await getSettings(db);
+    if (!s2.driver_phone && !cfg.driverPhone) missing.push('Tu celular para avisos (en Tarifa y ajustes)');
     res.json({
       channel: messenger.name,
+      missing,
+      driverPhoneLabel: formatPhone(s2.driver_phone || cfg.driverPhone),
       messages: rows.map((n) => ({
         id: n.id, code: n.code, recipient: n.recipient, kind: n.kind, status: n.status, attempts: n.attempts, channel: n.channel,
         toLabel: n.to_phone ? formatPhone(n.to_phone) : null, body: n.body, error: n.last_error, createdAt: n.created_at,
+        deliveredAt: n.delivered_at, providerStatus: n.provider_status,
       })),
     });
   }));
 
   r.post('/api/chofer/mensajes/:id/reintentar', wrap(async (req, res) => {
     res.json(await retryNotification(db, messenger, cfg, Number(req.params.id) || 0));
+  }));
+
+  // Peajes detectados en los caminos y sus importes (por sentido y franja horaria).
+  r.get('/api/chofer/peajes', wrap(async (req, res) => {
+    const { rows: plazas } = await db.query(
+      `SELECT p.*, (SELECT count(*)::int FROM toll_booths b WHERE b.plaza_id = p.id) AS booths FROM toll_plazas p ORDER BY p.source, p.name`,
+    );
+    const { rows: rates } = await db.query(
+      `SELECT id, plaza_id, direction, to_char(start_time, 'HH24:MI') AS start, to_char(end_time, 'HH24:MI') AS "end", amount FROM toll_rates ORDER BY start_time NULLS FIRST`,
+    );
+    res.json({
+      plazas: plazas.map((p) => ({
+        id: p.id, name: p.name, operator: p.operator, lat: p.lat, lng: p.lng, source: p.source,
+        rates: rates.filter((r) => r.plaza_id === p.id).map((r) => ({ direction: r.direction, start: r.start, end: r.end, amount: Number(r.amount) })),
+      })),
+    });
+  }));
+  r.put('/api/chofer/peajes/:id', wrap(async (req, res) => {
+    const id = Number(req.params.id) || 0;
+    const { name, rates } = req.body || {};
+    if (!Array.isArray(rates) || rates.length > 20) throw new AppError(400, 'rates', 'Revisá los importes.');
+    for (const r of rates) {
+      if (!['ambos', 'hacia_capital', 'hacia_provincia'].includes(r.direction)) throw new AppError(400, 'rates', 'Elegí el sentido.');
+      if (!Number.isFinite(Number(r.amount)) || Number(r.amount) < 0 || Number(r.amount) > 1e7) throw new AppError(400, 'rates', 'Revisá el importe.');
+      if ((r.start || r.end) && !(isValidTime(String(r.start)) && isValidTime(String(r.end)))) throw new AppError(400, 'rates', 'Revisá la franja horaria (formato 07:00).');
+    }
+    await tx(db, async (c) => {
+      const { rowCount } = await c.query('UPDATE toll_plazas SET name = COALESCE(NULLIF($2, \'\'), name) WHERE id = $1', [id, String(name || '').slice(0, 120)]);
+      if (!rowCount) throw new AppError(404, 'not_found', 'No se encontró el peaje.');
+      await c.query('DELETE FROM toll_rates WHERE plaza_id = $1', [id]);
+      for (const r of rates) {
+        await c.query('INSERT INTO toll_rates (plaza_id, direction, start_time, end_time, amount) VALUES ($1,$2,$3,$4,$5)',
+          [id, r.direction, r.start || null, r.start ? r.end : null, Number(r.amount)]);
+      }
+    });
+    res.json({ ok: true });
   }));
 
   r.post('/api/chofer/vencer-retenciones', wrap(async (req, res) => {

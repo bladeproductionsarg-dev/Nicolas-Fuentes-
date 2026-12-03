@@ -3,8 +3,10 @@
 import { formatLongDate, formatTime, formatArs } from '../time.js';
 import { getSettings } from '../settings.js';
 
-export function createMessenger(cfg) {
-  if (cfg.messaging.provider === 'whatsapp') return createWhatsApp(cfg.messaging);
+import crypto from 'node:crypto';
+
+export function createMessenger(cfg, { fetchImpl = fetch } = {}) {
+  if (cfg.messaging.provider === 'whatsapp') return createWhatsApp(cfg.messaging, fetchImpl);
   return createDemoMessenger();
 }
 
@@ -15,17 +17,18 @@ function createDemoMessenger() {
       // En demo, un celular que termina en 0000 simula un envío fallido para probar el reintento.
       if (!to) throw new Error('Falta el número de destino');
       if (to.endsWith('0000')) throw new Error('Envío simulado con error (número terminado en 0000)');
-      return { id: `demo-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` };
+      // Modo demostración: no sale ningún mensaje real.
+      return { id: `demo-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, simulated: true };
     },
   };
 }
 
-function createWhatsApp(m) {
+function createWhatsApp(m, fetchImpl) {
   return {
     name: 'whatsapp',
     async send({ to, template, params }) {
       if (!to) throw new Error('Falta el número de destino');
-      const res = await fetch(`https://graph.facebook.com/${m.whatsappApiVersion}/${m.whatsappPhoneNumberId}/messages`, {
+      const res = await fetchImpl(`https://graph.facebook.com/${m.whatsappApiVersion}/${m.whatsappPhoneNumberId}/messages`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${m.whatsappToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -47,22 +50,24 @@ function createWhatsApp(m) {
   };
 }
 
-/** Texto y parámetros de cada aviso. */
+/** Texto y parámetros de cada aviso (los parámetros van, en este orden, a la plantilla de WhatsApp). */
 export function buildMessage(booking, settings, recipient, kind) {
   const fecha = formatLongDate(booking.start_at);
   const hora = formatTime(booking.start_at);
   const total = formatArs(booking.total_ars);
+  const camino = booking.route_label || 'Camino más rápido';
   const name = settings.business_name;
+  const phone = `+${booking.passenger_phone}`;
   if (kind === 'confirmed' && recipient === 'passenger') {
     return {
-      params: [booking.code, fecha, hora, booking.origin_label, booking.dest_label, total],
-      body: `¡Tu viaje está reservado! ✅\nCódigo: ${booking.code}\nFecha: ${fecha}\nSalida: ${hora} h\nDesde: ${booking.origin_label}\nHasta: ${booking.dest_label}\nTotal: ${total}\n${name}`,
+      params: [booking.code, fecha, hora, booking.origin_label, booking.dest_label, camino, total],
+      body: `Tu viaje está confirmado ✅\nCódigo: ${booking.code}\nFecha: ${fecha}\nTe buscamos a las ${hora} h\nEn: ${booking.origin_label}\nDestino: ${booking.dest_label}\nCamino: ${camino}\nTotal abonado: ${total}\n${name}`,
     };
   }
   if (kind === 'confirmed' && recipient === 'driver') {
     return {
-      params: [booking.code, fecha, hora, booking.origin_label, booking.dest_label, total, booking.passenger_name, booking.passenger_phone],
-      body: `Nuevo viaje confirmado 🚗\nCódigo: ${booking.code}\nFecha: ${fecha}\nSalida: ${hora} h\nDesde: ${booking.origin_label}\nHasta: ${booking.dest_label}\nTotal: ${total}\nPasajero: ${booking.passenger_name}\nCelular: +${booking.passenger_phone}`,
+      params: [hora, fecha, booking.origin_label, booking.dest_label, camino, booking.passenger_name, phone, total, booking.code],
+      body: `Tenés un viaje confirmado 🚗\n⏰ BUSCALO A LAS ${hora} h · ${fecha}\n📍 EN: ${booking.origin_label}\nDestino: ${booking.dest_label}\nCamino: ${camino}\nPasajero: ${booking.passenger_name} · ${phone}\nTotal abonado: ${total}\nCódigo: ${booking.code}`,
     };
   }
   if (kind === 'conflict' && recipient === 'passenger') {
@@ -72,8 +77,8 @@ export function buildMessage(booking, settings, recipient, kind) {
     };
   }
   return {
-    params: [booking.code, fecha, hora, total, booking.passenger_name, booking.passenger_phone],
-    body: `⚠️ Pago aprobado con horario ocupado\nCódigo: ${booking.code}\nFecha: ${fecha} ${hora} h\nImporte: ${total}\nPasajero: ${booking.passenger_name} (+${booking.passenger_phone})\nCoordiná otro horario o la devolución desde el panel.`,
+    params: [booking.code, fecha, hora, total, booking.passenger_name, phone],
+    body: `⚠️ Pago aprobado con horario ocupado\nCódigo: ${booking.code}\nFecha: ${fecha} ${hora} h\nImporte: ${total}\nPasajero: ${booking.passenger_name} (${phone})\nCoordiná otro horario o la devolución desde el panel.`,
   };
 }
 
@@ -98,8 +103,8 @@ export function driverPushPayload(n) {
     const [code, fecha, hora, total, nombre] = p;
     return { title: 'Pago con horario ocupado', body: `${nombre} pagó ${total} por el ${fecha} a las ${hora} h, pero ese horario ya está tomado. Revisalo en el panel.`, tag: code, url: '/chofer?ver=revisar' };
   }
-  const [code, fecha, hora, origen, destino, total, nombre] = p;
-  return { title: `Nueva reserva · ${hora} h`, body: `${nombre} · ${fecha} · ${total}\n${origen} → ${destino}`, tag: code, url: '/chofer' };
+  const [hora, fecha, origen, , camino, nombre, , total, code] = p;
+  return { title: `Tenés un viaje confirmado · ${hora} h`, body: `Buscalo en ${origen}\n${fecha} · ${nombre} · ${total}\n${camino}`, tag: code, url: '/chofer' };
 }
 
 async function sendClaimed(db, messenger, cfg, rows) {
@@ -114,11 +119,12 @@ async function sendClaimed(db, messenger, cfg, rows) {
       if (n.recipient === 'driver' && messenger.push) {
         const r = await messenger.push.notifyAll(driverPushPayload(n));
         if (r.delivered > 0) {
+          // El servicio de notificaciones web acepta el aviso pero no confirma la entrega.
           await db.query(
-            `UPDATE notifications SET status = 'sent', sent_at = now(), channel = 'web', last_error = NULL WHERE id = $1`,
+            `UPDATE notifications SET status = 'accepted', sent_at = now(), channel = 'web', last_error = NULL WHERE id = $1`,
             [n.id],
           );
-          results.push({ id: n.id, status: 'sent', channel: 'web' });
+          results.push({ id: n.id, status: 'accepted', channel: 'web' });
           continue;
         }
         if (!to) {
@@ -129,11 +135,13 @@ async function sendClaimed(db, messenger, cfg, rows) {
       }
       if (!to) throw new Error('Falta el celular del chofer (cargalo en Ajustes)');
       const r = await messenger.send({ to, body: n.body, template: cfg.messaging.templates[`${n.recipient}:${n.kind}`], params: n.params });
+      // "Aceptado" hasta que el proveedor confirme la entrega (webhook de estados); en demo, "simulado".
+      const status = r.simulated ? 'simulated' : 'accepted';
       await db.query(
-        `UPDATE notifications SET status = 'sent', sent_at = now(), to_phone = $2, provider_message_id = $3, last_error = NULL WHERE id = $1`,
-        [n.id, to, r.id],
+        `UPDATE notifications SET status = $4, sent_at = now(), to_phone = $2, provider_message_id = $3, channel = $5, last_error = NULL WHERE id = $1`,
+        [n.id, to, r.id, status, messenger.name],
       );
-      results.push({ id: n.id, status: 'sent' });
+      results.push({ id: n.id, status });
     } catch (err) {
       await db.query(`UPDATE notifications SET status = 'failed', to_phone = COALESCE($2, to_phone), last_error = $3 WHERE id = $1`, [n.id, to, String(err.message).slice(0, 500)]);
       results.push({ id: n.id, status: 'failed', error: err.message });
@@ -167,4 +175,47 @@ export async function retryNotification(db, messenger, cfg, id) {
   if (!rows.length) return { id, status: 'not_retryable' };
   const [r] = await sendClaimed(db, messenger, cfg, rows);
   return r;
+}
+
+/**
+ * Estados de entrega que informa WhatsApp (webhook): solo "delivered" o "read" marcan el aviso como entregado.
+ * Devuelve cuántos avisos se actualizaron.
+ */
+export async function applyWhatsAppStatuses(db, body) {
+  let updated = 0;
+  for (const entry of body?.entry || []) {
+    for (const change of entry.changes || []) {
+      for (const st of change.value?.statuses || []) {
+        if (!st.id) continue;
+        if (st.status === 'delivered' || st.status === 'read') {
+          const r = await db.query(
+            `UPDATE notifications SET status = 'delivered', delivered_at = COALESCE(delivered_at, now()), provider_status = $2, last_error = NULL
+              WHERE provider_message_id = $1 AND status IN ('accepted', 'delivered', 'failed')`,
+            [st.id, st.status],
+          );
+          updated += r.rowCount;
+        } else if (st.status === 'failed') {
+          const err = st.errors?.[0];
+          const r = await db.query(
+            `UPDATE notifications SET status = 'failed', provider_status = 'failed', last_error = $2
+              WHERE provider_message_id = $1 AND status <> 'delivered'`,
+            [st.id, String(err ? `${err.title || 'Error'}${err.code ? ` (${err.code})` : ''}` : 'WhatsApp no pudo entregar el mensaje').slice(0, 500)],
+          );
+          updated += r.rowCount;
+        } else {
+          const r = await db.query(`UPDATE notifications SET provider_status = $2 WHERE provider_message_id = $1 AND status = 'accepted'`, [st.id, st.status]);
+          updated += r.rowCount;
+        }
+      }
+    }
+  }
+  return updated;
+}
+
+/** Firma de Meta (X-Hub-Signature-256) del cuerpo crudo del webhook. */
+export function verifyMetaSignature(appSecret, rawBody, header) {
+  if (!appSecret) return true;
+  if (!header || !rawBody) return false;
+  const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
+  return expected.length === header.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(header));
 }

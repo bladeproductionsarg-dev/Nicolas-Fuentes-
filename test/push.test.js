@@ -43,13 +43,13 @@ test('al confirmarse un pago el chofer recibe una sola notificación web, aunque
   const pay = await env.call('POST', `/api/demo/checkout/${checkoutIdOf(booking)}`, { outcome: 'approve', notifyTimes: 2 });
   assert.deepEqual(pay.data.results, ['confirmed', 'already_confirmed']);
   assert.equal(sent.length, 1);
-  assert.match(sent[0].payload.title, /Nueva reserva · 09:00 h/);
+  assert.match(sent[0].payload.title, /Tenés un viaje confirmado · 09:00 h/);
   assert.match(sent[0].payload.body, /Rosa Pérez/);
   const { rows } = await env.db.query(
     `SELECT n.recipient, n.status, n.channel FROM notifications n JOIN bookings b ON b.id = n.booking_id WHERE b.code = $1 ORDER BY recipient`,
     [booking.data.code],
   );
-  assert.deepEqual(rows.map((r) => [r.recipient, r.status, r.channel]), [['driver', 'sent', 'web'], ['passenger', 'sent', 'demo']]);
+  assert.deepEqual(rows.map((r) => [r.recipient, r.status, r.channel]), [['driver', 'accepted', 'web'], ['passenger', 'simulated', 'demo']]);
 });
 
 test('si el celular dio de baja los avisos, se borra y el aviso queda para reintentar', async () => {
@@ -69,7 +69,7 @@ test('si el celular dio de baja los avisos, se borra y el aviso queda para reint
   // El chofer vuelve a activar los avisos y reintenta: llega una vez.
   await env.call('POST', '/api/chofer/push/suscribir', { subscription: sub(2) }, { cookie });
   const r = await env.call('POST', `/api/chofer/mensajes/${n.id}/reintentar`, {}, { cookie });
-  assert.equal(r.data.status, 'sent');
+  assert.equal(r.data.status, 'accepted');
   assert.equal(sent.length, 1);
   const r2 = await env.call('POST', `/api/chofer/mensajes/${n.id}/reintentar`, {}, { cookie });
   assert.equal(r2.data.status, 'not_retryable');

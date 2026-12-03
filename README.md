@@ -122,6 +122,24 @@ se usan estos minutos fijos (`src/maps/test-places.js`); con cualquier otra dire
 En el panel, **Mi agenda → Probar con ejemplos de Ituzaingó** carga los viajes de las 8:00 (y de las 9:00) en el
 día elegido. Los cuatro casos también están en `test/turnos.test.js`.
 
+## Caminos y peajes
+
+Después de elegir origen y destino, el servidor pide al mapa (OSRM) hasta tres caminos con los nodos de
+OpenStreetMap que atraviesa cada uno, y consulta en OpenStreetMap cuáles son cabinas de peaje (`barrier=toll_booth`).
+Si el más rápido y una alternativa razonable se diferencian en el peaje (por ejemplo, Acceso Oeste con peaje y
+calles internas sin peaje), el pasajero ve las dos opciones con su duración y su total; si no, sigue con la más rápida.
+
+- Importe de cada opción = km de ese camino × tarifa + peajes que atraviesa (una vez por cruce).
+- Las cabinas se agrupan en plazas, que aparecen solas en *Mi agenda → Peajes* la primera vez que se cotiza un camino
+  que las cruza. OpenStreetMap no informa precios: Nicolás carga el importe por sentido (hacia Capital / hacia
+  Provincia / ambos) y, si corresponde, por franja horaria (hora pico).
+- Sin importe → «Peaje a confirmar»: esa opción no se puede pagar y se ofrece la que no tiene peaje.
+- La reserva guarda el camino y el desglose (viaje, peajes, total). El importe enviado a Mercado Pago es ese total.
+- Los horarios se calculan con la duración del camino elegido. Los traslados vacíos del chofer usan el camino más
+  rápido y no se cobran al pasajero (su peaje queda pendiente de definición).
+- Lugares de prueba: **Prueba · Ramos Mejía (estación)** → **Prueba · Ituzaingó Centro**: por autopista 27 min con
+  «Prueba · Peaje Acceso Oeste» ($1.200), por calles internas 37 min sin peaje.
+
 ## Pruebas
 
 ```bash
@@ -162,12 +180,18 @@ Cada viaje confirmado le llega al chofer como **notificación del navegador** en
 |---|---|---|
 | **Mercado Pago** (Checkout Pro) | Simulador propio que recorre el mismo procesamiento de servidor que el webhook real. | **Conectar Mercado Pago** (recomendado): la agencia tiene una aplicación en su cuenta (`MP_CLIENT_ID` en `render.yaml`, `MP_CLIENT_SECRET` en Render) con la *Redirect URL* `https://SU-DOMINIO/api/mercadopago/callback`. El cliente toca **Conectar Mercado Pago** en su panel (Hoy o Ajustes), entra con su usuario y autoriza: los pagos le entran a él. Los tokens se guardan cifrados y se renuevan solos. Alternativa para pruebas: `MP_ACCESS_TOKEN`. Webhook (evento **Pagos**) → `https://SU-DOMINIO/api/webhooks/mercadopago`; con `MP_WEBHOOK_SECRET` se validan las firmas. El aviso nunca se toma como prueba de pago: siempre se consulta el pago en la API. |
 | **Mapas** | **Gratis, por defecto (`MAPS_PROVIDER=osm`)**: direcciones con altura de [Georef](https://www.argentina.gob.ar/georef) (solo alturas que existen, con su localidad; provincias en `SERVICE_PROVINCES`, por defecto CABA y Buenos Aires), lugares de OpenStreetMap (Photon), recorrido por calles con OSRM y mapa con Leaflet + OpenStreetMap. Los servidores públicos de Photon, OSRM y los mosaicos de OSM son de uso razonable: con mucho tráfico conviene un proveedor propio. `MAPS_PROVIDER=demo`: 22 direcciones de ejemplo. | Proyecto en Google Cloud con facturación, habilitar *Places API (New)* y *Routes API*, crear clave restringida a esas dos APIs → `GOOGLE_MAPS_API_KEY`. La clave solo se usa desde el servidor. |
-| **WhatsApp** (Cloud API de Meta) | Los mensajes se registran y se ven en el panel → *Mensajes*. | Cuenta de WhatsApp Business verificada, número dedicado, token permanente (`WHATSAPP_TOKEN`), `WHATSAPP_PHONE_NUMBER_ID` y las 4 plantillas de abajo aprobadas por Meta. **Pendiente de confirmar con el cliente** que este sea el canal. |
+| **WhatsApp** (Cloud API de Meta) | No sale ningún mensaje: el panel → *Mensajes* los muestra como **Simulado · no se envió** y dice qué falta. | Cuenta de WhatsApp Business verificada, número dedicado, token permanente (`WHATSAPP_TOKEN`), `WHATSAPP_PHONE_NUMBER_ID` y las 4 plantillas de abajo aprobadas por Meta. Para saber si llegó: webhook de la app de Meta → `https://SU-DOMINIO/api/webhooks/whatsapp` (campo *messages*), con `WHATSAPP_VERIFY_TOKEN` y `WHATSAPP_APP_SECRET`. |
+
+**Estados de cada aviso** (panel → Mensajes): *Simulado* (demo, no salió), *Enviado · sin confirmación de entrega*
+(WhatsApp o la notificación web lo aceptaron), *Entregado* (solo cuando WhatsApp confirma la entrega por el webhook),
+*Falló* (con el motivo; se reintenta solo ese aviso, la reserva sigue confirmada). Al chofer se le avisa primero por
+notificación web (celular con "Activar avisos"); si no tiene ninguno, por WhatsApp al celular cargado en Ajustes.
+Al pasajero, al celular que cargó en la reserva (se le muestra antes de pagar).
 
 ### Plantillas de WhatsApp a aprobar (categoría “Utilidad”, idioma es_AR)
 
-- `viaje_confirmado_pasajero`: «¡Tu viaje está reservado! Código: {{1}}. Fecha: {{2}}. Salida: {{3}} h. Desde: {{4}}. Hasta: {{5}}. Total: {{6}}.»
-- `viaje_confirmado_chofer`: «Nuevo viaje confirmado. Código: {{1}}. Fecha: {{2}}. Salida: {{3}} h. Desde: {{4}}. Hasta: {{5}}. Total: {{6}}. Pasajero: {{7}}. Celular: +{{8}}.»
+- `viaje_confirmado_pasajero`: «Tu viaje está confirmado. Código: {{1}}. Fecha: {{2}}. Te buscamos a las {{3}} h en {{4}}. Destino: {{5}}. Camino: {{6}}. Total abonado: {{7}}.»
+- `viaje_confirmado_chofer`: «Tenés un viaje confirmado. Buscalo a las {{1}} h ({{2}}) en {{3}}. Destino: {{4}}. Camino: {{5}}. Pasajero: {{6}} ({{7}}). Total abonado: {{8}}. Código: {{9}}.»
 - `pago_horario_ocupado_pasajero`: «Recibimos tu pago de {{4}} (código {{1}}), pero el horario del {{2}} a las {{3}} h ya fue tomado. Nos vamos a comunicar para ofrecerte otro horario o devolverte el dinero.»
 - `pago_horario_ocupado_chofer`: «Pago aprobado con horario ocupado. Código: {{1}}. Fecha: {{2}} {{3}} h. Importe: {{4}}. Pasajero: {{5}} (+{{6}}). Coordiná otro horario o la devolución.»
 

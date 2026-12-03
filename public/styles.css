@@ -299,3 +299,17 @@ main, .card { overflow-wrap: anywhere; }
 .leaflet-container { font-family: "Plex", system-ui, sans-serif; }
 .center { text-align: center; }
 .chip + .chip { margin-top: -.5rem; }
+.route-options { display: grid; gap: .6rem; margin-top: .75rem; }
+.route-option { display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; width: 100%; text-align: left; padding: .9rem 1rem; min-height: 4.5rem; background: var(--paper); border: 1.5px solid var(--line-strong); border-radius: var(--r); }
+.route-option .ro-title { font-size: 1.0625rem; font-weight: 600; }
+.route-option .ro-toll { color: var(--ink-2); }
+.route-option .ro-price { font-weight: 600; font-size: 1.0625rem; }
+.route-option .ro-note { color: var(--warn); font-size: .875rem; }
+.route-option.selected { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand) inset; background: var(--mist); }
+.route-option[disabled] { opacity: .7; }
+.phone-echo { margin: .4rem 0 0; font-size: .9375rem; color: var(--ink-2); }
+.demo-note { display: inline-block; margin-top: .5rem; }
+.toll { border-top: 1px solid var(--line); padding: .75rem 0; }
+.toll summary { cursor: pointer; min-height: 2.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.toll-rate { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin: .5rem 0; padding: .5rem; background: var(--mist); border-radius: var(--r-sm); }
+.toll-rate select { grid-column: 1 / -1; }

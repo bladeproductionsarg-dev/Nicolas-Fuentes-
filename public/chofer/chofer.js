@@ -84,7 +84,8 @@ function tripCard(t, { next = false, onChange } = {}) {
       h('dt', {}, 'Buscar en'), h('dd', {}, t.origin),
       h('dt', {}, 'Destino'), h('dd', {}, t.destination),
       h('dt', {}, 'Duración'), h('dd', {}, `${durationLabel(t.durationMin)}${t.distanceKm ? ` · ${kmLabel(t.distanceKm)}` : ''}`),
-      h('dt', {}, 'Importe'), h('dd', {}, t.totalLabel),
+      t.routeLabel ? [h('dt', {}, 'Camino'), h('dd', {}, t.routeLabel)] : null,
+      h('dt', {}, 'Importe'), h('dd', {}, t.tollLabel ? `${t.totalLabel} (viaje ${t.tripLabel} + peajes ${t.tollLabel})` : t.totalLabel),
       h('dt', {}, 'Celular'), h('dd', {}, t.passengerPhoneLabel),
       t.notes ? [h('dt', {}, 'Notas'), h('dd', {}, t.notes)] : null),
     h('div', { class: 'btns' },
@@ -279,6 +280,50 @@ function scheduleCard(s) {
       h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Guardar'))));
 }
 
+const DIRS = { ambos: 'Ambos sentidos', hacia_capital: 'Hacia Capital', hacia_provincia: 'Hacia Provincia' };
+
+/** Peajes detectados en los caminos y sus importes. Sin importe, el pasajero ve "Peaje a confirmar". */
+async function tollsCard() {
+  const box = h('section', { class: 'card' }, h('h2', {}, 'Peajes'), h('p', {}, 'Cargando…'));
+  let d;
+  try { d = await api('/api/chofer/peajes'); } catch (e) { box.replaceChildren(h('h2', {}, 'Peajes'), errorBox(e)); return box; }
+  const plazaForm = (p) => {
+    const rates = p.rates.map((r) => ({ ...r }));
+    const out = h('div', { 'aria-live': 'polite' });
+    const list = h('div', {});
+    const draw = () => list.replaceChildren(...rates.map((r, i) => h('div', { class: 'toll-rate' },
+      h('select', { 'aria-label': 'Sentido', onchange: (e) => { r.direction = e.target.value; } },
+        Object.entries(DIRS).map(([k, v]) => h('option', { value: k, selected: r.direction === k }, v))),
+      h('input', { type: 'time', value: r.start || '', 'aria-label': 'Desde (opcional)', onchange: (e) => { r.start = e.target.value || null; } }),
+      h('input', { type: 'time', value: r.end || '', 'aria-label': 'Hasta (opcional)', onchange: (e) => { r.end = e.target.value || null; } }),
+      h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric', value: r.amount ?? '', placeholder: 'Importe $', 'aria-label': 'Importe', oninput: (e) => { r.amount = e.target.value; } }),
+      h('button', { type: 'button', class: 'btn-small', onclick: () => { rates.splice(i, 1); draw(); } }, 'Quitar'))));
+    draw();
+    let name = p.name;
+    async function save() {
+      try {
+        await api(`/api/chofer/peajes/${p.id}`, { method: 'PUT', body: { name, rates: rates.map((r) => ({ direction: r.direction, start: r.start || null, end: r.start ? r.end : null, amount: Number(r.amount) })) } });
+        out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Guardado. Se aplica a los viajes que se coticen desde ahora.'));
+      } catch (e) { out.replaceChildren(errorBox(e)); }
+    }
+    return h('details', { class: 'toll', open: !p.rates.length },
+      h('summary', {}, h('strong', {}, p.name), ' ', p.rates.length ? h('span', { class: 'pill ok' }, p.rates.map((r) => money(r.amount)).join(' / ')) : h('span', { class: 'pill warn' }, 'Sin importe')),
+      h('p', { class: 'hint' }, `${p.operator ? `${p.operator} · ` : ''}`, h('a', { href: `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`, target: '_blank', rel: 'noopener' }, 'Ver en el mapa')),
+      h('label', {}, 'Nombre', h('input', { type: 'text', value: p.name, oninput: (e) => { name = e.target.value; } })),
+      h('p', { class: 'hint' }, 'Una fila por importe. La franja horaria es opcional (por ejemplo, hora pico). Si dejás una fila sin horario, vale para el resto del día.'),
+      list,
+      h('div', { class: 'btns-inline' },
+        h('button', { type: 'button', class: 'btn-small', onclick: () => { rates.push({ direction: 'ambos', start: null, end: null, amount: '' }); draw(); } }, '+ Importe'),
+        h('button', { type: 'button', class: 'btn-small btn-primary', onclick: save }, 'Guardar')),
+      out);
+  };
+  box.replaceChildren(
+    h('h2', {}, 'Peajes'),
+    h('p', {}, 'Cuando un camino pasa por un peaje, se suma al precio del pasajero una vez por cruce. Los peajes aparecen acá solos la primera vez que alguien cotiza un camino que los atraviesa (se detectan en OpenStreetMap). El mapa no informa el precio: cargalo vos. Mientras no tenga importe, el pasajero ve "Peaje a confirmar" y se le ofrece el camino sin peaje.'),
+    ...(d.plazas.length ? d.plazas.map(plazaForm) : [h('p', {}, 'Todavía no se detectó ningún peaje.')]));
+  return box;
+}
+
 /** Ejemplos de Ituzaingó con tiempos de prueba, para comprobar el cálculo de turnos. */
 function examplesCard() {
   const ex = { date: config.today, set: 'solo' };
@@ -358,8 +403,10 @@ async function renderHours() {
     } catch (err) { blkOut.replaceChildren(errorBox(err)); }
   }
 
+  const tolls = await tollsCard();
   frame('Mi agenda',
     scheduleCard(settings),
+    tolls,
     h('section', { class: 'card' },
       h('h2', {}, 'Días y horarios habituales (tu jornada)'),
       h('p', {}, 'Los pasajeros solo ven salidas dentro de estas franjas, y el viaje tiene que terminar antes del cierre.'),
@@ -518,21 +565,35 @@ async function renderReview() {
 async function renderMessages() {
   frame('Mensajes', h('p', {}, 'Cargando…'));
   const d = await api('/api/chofer/mensajes');
-  const ST = { sent: ['ok', 'Enviado'], failed: ['err', 'Falló'], pending: ['info', 'En cola'], sending: ['info', 'Enviando'] };
+  const ST = {
+    simulated: ['info', 'Simulado · no se envió'],
+    accepted: ['warn', 'Enviado · sin confirmación de entrega'],
+    delivered: ['ok', 'Entregado'],
+    failed: ['err', 'Falló'],
+    pending: ['info', 'En cola'],
+    sending: ['info', 'Enviando'],
+  };
   frame('Mensajes',
-    h('p', {}, 'Tus avisos llegan como notificación web al celular donde los activaste (sección Hoy). ',
-      d.channel === 'demo' ? 'Los mensajes de WhatsApp al pasajero están en modo demostración: no salen, se muestran acá.' : 'Los del pasajero salen por WhatsApp.'),
+    h('section', { class: 'card' },
+      h('h2', {}, 'Cómo salen los avisos'),
+      h('p', {}, 'Cuando se acredita un pago se confirma la reserva y se generan dos avisos: uno para vos y otro para el pasajero (al celular que cargó en esa reserva).'),
+      h('ul', {},
+        h('li', {}, 'Para vos: notificación en el celular donde tocaste "Activar avisos" (sección Hoy). Si no hay ninguno, por WhatsApp al ', d.driverPhoneLabel ? h('strong', {}, d.driverPhoneLabel) : 'celular cargado en Ajustes', '.'),
+        h('li', {}, 'Para el pasajero: ', d.channel === 'whatsapp' ? 'por WhatsApp.' : h('strong', {}, 'todavía no sale ningún mensaje real: WhatsApp no está conectado.'))),
+      h('p', { class: 'hint' }, '"Entregado" aparece solo cuando WhatsApp confirma la entrega. Si un aviso falla, la reserva sigue confirmada y podés reintentar solo ese aviso.'),
+      d.missing.length ? h('div', { class: 'notice warn' }, h('strong', {}, 'Falta para enviar mensajes reales:'), h('ul', {}, d.missing.map((m) => h('li', {}, m)))) : null),
     d.messages.length ? null : h('p', {}, 'Todavía no hay mensajes.'),
     d.messages.map((m) => {
       const [cls, label] = ST[m.status] || ['info', m.status];
       return h('div', { class: 'msg' },
-        h('p', {}, h('strong', {}, `${m.recipient === 'driver' ? 'Para vos' : 'Para el pasajero'} · ${m.code}`), ' ', h('span', { class: `pill ${cls}` }, label), m.channel === 'web' && m.status === 'sent' ? ' · Notificación web' : m.toLabel ? ` · ${m.toLabel}` : ''),
+        h('p', {}, h('strong', {}, `${m.recipient === 'driver' ? 'Para vos' : 'Para el pasajero'} · ${m.code}`), ' ', h('span', { class: `pill ${cls}` }, label),
+          m.channel === 'web' ? ' · Notificación web' : m.toLabel ? ` · ${m.toLabel}` : ''),
         h('pre', {}, m.body),
         m.error ? h('p', { class: 'field-error' }, m.error) : null,
         m.status === 'failed' ? h('button', {
           type: 'button', class: 'btn-small',
           onclick: async (e) => { e.currentTarget.disabled = true; await api(`/api/chofer/mensajes/${m.id}/reintentar`, { method: 'POST' }).catch(() => {}); renderMessages(); },
-        }, 'Reintentar envío') : null);
+        }, 'Reintentar solo este aviso') : null);
     }));
 }
 

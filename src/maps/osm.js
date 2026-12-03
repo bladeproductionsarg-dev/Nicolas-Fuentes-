@@ -6,11 +6,28 @@
 // Los identificadores que se mandan al navegador van firmados, para que nadie pueda cambiar
 // las coordenadas y abaratar un viaje.
 import crypto from 'node:crypto';
+import { createTollDetector, crossingDirection } from '../tolls.js';
+
+// Nombres de vías rápidas (para rotular "Por autopista").
+const MOTORWAY = /^(Acceso |Autopista|Au\.? |Avenida General Paz|Camino (Parque )?del Buen Ayre|Ruta Nacional|Ramal )/i;
 
 const GEOREF = 'https://apis.datos.gob.ar/georef/api/v2.0/direcciones';
 const PHOTON = 'https://photon.komoot.io/api/';
 const OSRM = 'https://router.project-osrm.org/route/v1/driving';
 const UA = 'reservas-viajes/1.0 (https://github.com/bladeproductionsarg-dev/Nicolas-Fuentes-)';
+
+/** Calle más cercana a una cabina (para nombrar la plaza de peaje). */
+function nearestStreet(steps, b) {
+  let best = null;
+  let bestD = Infinity;
+  for (const st of steps) {
+    const [lng, lat] = st.maneuver?.location || [];
+    if (!st.name || lat === undefined) continue;
+    const d = (lat - b.lat) ** 2 + (lng - b.lng) ** 2;
+    if (d < bestD) { bestD = d; best = st.name; }
+  }
+  return best;
+}
 
 const titleCase = (s) => String(s || '').toLowerCase().replace(/(^|[\s(/-])([a-záéíóúñü])/g, (m, a, b) => a + b.toUpperCase());
 
@@ -31,9 +48,10 @@ function memo(limit, ttlMs) {
   };
 }
 
-export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat: -34.61, lng: -58.44 }, fetchImpl = fetch }) {
+export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat: -34.61, lng: -58.44 }, fetchImpl = fetch, tollDetector = createTollDetector({ fetchImpl }) }) {
   const placesCache = memo(500, 30 * 60 * 1000);
   const routeCache = memo(300, 30 * 60 * 1000);
+  const routesCache = memo(200, 30 * 60 * 1000);
   const sign = (payload) => crypto.createHmac('sha256', `places:${secret}`).update(payload).digest('base64url').slice(0, 22);
 
   function makeId(place) {
@@ -153,6 +171,54 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
       if (!p) return { ok: false, code: 'not_found' };
       if (!p.precise) return { ok: false, code: 'not_precise' };
       return { ok: true, place: { id, label: p.label, lat: p.lat, lng: p.lng } };
+    },
+    /**
+     * Caminos posibles (hasta 3) con sus peajes: [{ ok, distanceMeters, durationSeconds, path, booths,
+     * tollsUnknown, motorway, mainRoad }].
+     */
+    async routes(origin, dest) {
+      if (Math.abs(origin.lat - dest.lat) < 1e-4 && Math.abs(origin.lng - dest.lng) < 1e-4) return [{ ok: false, code: 'same_place' }];
+      const rkey = `${origin.lat.toFixed(5)},${origin.lng.toFixed(5)};${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
+      const cached = routesCache.get(rkey);
+      if (cached) return cached;
+      let data;
+      try {
+        data = await getJson(`${OSRM}/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?alternatives=2&steps=true&overview=full&geometries=geojson&annotations=nodes`);
+      } catch {
+        return [{ ok: false, code: 'no_route' }];
+      }
+      if (data.code !== 'Ok' || !data.routes?.length) return [{ ok: false, code: 'no_route' }];
+      const out = [];
+      for (const r of data.routes.slice(0, 3)) {
+        const coords = (r.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng]);
+        const nodes = r.legs.flatMap((l) => l.annotation?.nodes || []);
+        const steps = r.legs.flatMap((l) => l.steps || []);
+        const motorway = steps.some((st) => st.distance > 800 && MOTORWAY.test(st.name || ''));
+        let booths = [];
+        let tollsUnknown = false;
+        try {
+          booths = await tollDetector.boothsOn(nodes);
+        } catch {
+          tollsUnknown = motorway; // no se pudo consultar OpenStreetMap: si va por autopista, el peaje queda a confirmar
+        }
+        booths = booths.map((b) => ({ ...b, direction: crossingDirection(coords, b), street: nearestStreet(steps, b) }));
+        const named = steps.filter((st) => st.name).sort((a, b) => b.distance - a.distance);
+        const motorwayName = steps.filter((st) => MOTORWAY.test(st.name || '')).sort((a, b) => b.distance - a.distance)[0]?.name || null;
+        const step = Math.max(1, Math.ceil(coords.length / 300));
+        out.push({
+          ok: true,
+          distanceMeters: Math.round(r.distance),
+          durationSeconds: Math.round(r.duration),
+          path: coords.filter((_, i) => i % step === 0 || i === coords.length - 1).map(([lat, lng]) => [+lat.toFixed(5), +lng.toFixed(5)]),
+          booths,
+          tollsUnknown,
+          motorway: motorway || booths.length > 0,
+          motorwayName,
+          mainRoad: named[0]?.name || null,
+        });
+      }
+      routesCache.set(rkey, out);
+      return out;
     },
     async route(origin, dest) {
       if (Math.abs(origin.lat - dest.lat) < 1e-4 && Math.abs(origin.lng - dest.lng) < 1e-4) return { ok: false, code: 'same_place' };

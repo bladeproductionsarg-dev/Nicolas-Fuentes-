@@ -15,6 +15,8 @@ export const TEST_PLACES = [
   P('hospital', 'Hospital de Ituzaingó', -34.671, -58.681),
   P('club', 'Club Ituzaingó', -34.652, -58.655),
   P('udaondo', 'Plaza Villa Udaondo', -34.63, -58.69),
+  P('ramos', 'Ramos Mejía (estación)', -34.642, -58.565),
+  P('centro', 'Ituzaingó Centro', -34.6585, -58.6625),
 ];
 
 /** Minutos en auto entre lugares de prueba (valen en los dos sentidos). El resto de los pares: 15 min. */
@@ -27,6 +29,17 @@ export const TEST_MINUTES = {
   'cerca|club': 15, // ejemplo 4: viaje de 15 min…
   'club|estacion': 10, // …y 10 min hasta la reserva de las 9:00 → llega 9:00 justo
   'estacion|udaondo': 10, // viaje de las 9:00 de los ejemplos 3 y 4
+  'ramos|centro': 27, // el camino más rápido (por autopista)
+  'centro|muni': 5, // ejemplo de peajes: del destino a la reserva de las 9:15
+};
+
+/** Caminos de prueba con peaje: Ramos Mejía ↔ Ituzaingó, por autopista (con peaje) o por calles internas. */
+const TEST_TOLL = { key: 'prueba-peaje-ao', lat: -34.6307, lng: -58.6525, name: 'Prueba · Peaje Acceso Oeste', operator: 'Ejemplo' };
+export const TEST_ROUTES = {
+  'ramos|centro': [
+    { min: 27, km: 13.9, via: [TEST_TOLL], motorway: true, motorwayName: 'Acceso Oeste' },
+    { min: 37, km: 11.9, via: [{ lat: -34.652, lng: -58.61 }], motorway: false, mainRoad: 'Avenida Rivadavia' },
+  ],
 };
 export const TEST_DEFAULT_MIN = 15;
 
@@ -71,6 +84,25 @@ export function withTestPlaces(inner) {
       const p = TEST_PLACES.find((x) => x.id === id);
       if (p) return { ok: true, place: { id: p.id, label: `${p.main}, Ituzaingó`, lat: p.lat, lng: p.lng } };
       return inner.resolve(id, session);
+    },
+    async routes(origin, dest) {
+      const a = testPlaceAt(origin);
+      const b = testPlaceAt(dest);
+      const defs = a && b && (TEST_ROUTES[`${a.key}|${b.key}`] || TEST_ROUTES[`${b.key}|${a.key}`]);
+      if (defs) {
+        return defs.map((r) => {
+          const path = [[a.lat, a.lng], ...r.via.map((v) => [v.lat, v.lng]), [b.lat, b.lng]];
+          const booths = r.via.filter((v) => v.key).map((v) => ({
+            ...v,
+            // Hacia el este (Capital) o hacia el oeste (Provincia).
+            direction: b.lng > a.lng ? 'hacia_capital' : 'hacia_provincia',
+          }));
+          return { ok: true, distanceMeters: r.km * 1000, durationSeconds: r.min * 60, path, booths, tollsUnknown: false, motorway: r.motorway, motorwayName: r.motorwayName || null, mainRoad: r.mainRoad || r.motorwayName, test: true };
+        });
+      }
+      if (a && b) return [{ ...(await this.route(origin, dest)), booths: [] }];
+      if (inner.routes) return inner.routes(origin, dest);
+      return [{ ...(await inner.route(origin, dest)), booths: [] }];
     },
     async route(origin, dest) {
       const a = testPlaceAt(origin);

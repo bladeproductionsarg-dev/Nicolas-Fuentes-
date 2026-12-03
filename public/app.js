@@ -228,9 +228,10 @@ function renderRoute() {
   if (state.dest?.point) map.setPoint('dest', state.dest.point, 'Destino');
 }
 
-// ───────────── Paso 3: horarios disponibles para este recorrido ─────────────
+// ───────────── Paso 3: camino (si hay dos) y horarios disponibles para ese camino ─────────────
 async function renderSlots() {
-  const body = h('div', { 'aria-live': 'polite' }, h('div', { class: 'card' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('p', { class: 'center' }, 'Calculando los horarios para tu recorrido…')));
+  const routesBox = h('div', { 'aria-live': 'polite' });
+  const body = h('div', { 'aria-live': 'polite' }, h('div', { class: 'card' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('p', { class: 'center' }, 'Calculando los caminos y horarios para tu recorrido…')));
   const mapBox = h('div', { class: 'route-map', hidden: true, role: 'img', 'aria-label': 'Mapa del recorrido' });
   const map = routeMap(mapBox);
   const next = h('div', { class: 'actions' });
@@ -241,12 +242,12 @@ async function renderSlots() {
     h('h2', { 'data-focus': true }, 'Horarios disponibles para este recorrido'),
     dayChip(),
     chip(`${short(state.origin.text)} → ${short(state.dest.text)}`, 'Cambiar direcciones', () => go('recorrido')),
-    body, next, live, mapBox,
+    routesBox, body, next, live, mapBox,
   );
 
   let data;
   try {
-    data = await api('/api/quote', {
+    data = await api('/api/routes', {
       method: 'POST',
       body: { originId: state.origin.id, destinationId: state.dest.id, sessionToken: state.origin.session, date: state.date },
     });
@@ -262,27 +263,42 @@ async function renderSlots() {
   }
   if (state.step !== 'horarios') return;
 
-  const q = data.quote;
-  const av = data.availability;
-  state.quote = q;
-  state.origin.point = q.originPoint;
-  state.dest.point = q.destinationPoint;
-  if (state.time && !av.slots.some((s) => s.time === state.time)) state.time = null;
-  save();
+  const options = data.options;
+  const payable = (o) => !o.quote.tollPending;
+  // Se conserva el camino elegido antes (por su nombre); si no, el más rápido que se pueda pagar.
+  let current = options.find((o) => o.quote.routeLabel === state.routeLabel && payable(o)) || (options.length === 1 ? options[0] : null);
+  if (!current && options.filter(payable).length === 1 && options.some((o) => !payable(o))) current = options.find(payable);
 
-  map.setPoint('origin', q.originPoint, 'Te buscamos acá');
-  map.setPoint('dest', q.destinationPoint, 'Destino');
-  map.setPath(q.path);
+  function optionCard(o) {
+    const q = o.quote;
+    const sel = current === o;
+    const tollText = q.tollPending ? 'Peaje a confirmar' : q.toll ? `Con peaje (${money(q.toll)}${q.tollVaries ? ' o más en hora pico' : ''})` : 'Sin peaje';
+    return h('button', {
+      type: 'button', class: `route-option${sel ? ' selected' : ''}`, disabled: !payable(o), 'aria-pressed': sel ? 'true' : 'false',
+      onclick: () => choose(o),
+    },
+    h('span', { class: 'ro-title' }, `${q.routeLabel || 'Camino'} · ${durationLabel(q.durationMin)}`),
+    h('span', { class: 'ro-toll' }, tollText),
+    h('span', { class: 'ro-price' }, q.tollPending ? `Viaje ${money(q.trip)} + peaje a confirmar` : `Total ${money(q.trip + q.toll)}`),
+    q.tollPending ? h('span', { class: 'ro-note' }, 'Todavía no tenemos el importe de este peaje. Por ahora elegí el otro camino.') : null);
+  }
 
-  const summary = h('div', { class: 'card' },
-    h('h3', {}, 'Tu viaje'),
-    h('dl', { class: 'summary' },
-      row('Distancia por calles', kmLabel(q.distanceKm)),
-      row('Duración estimada en auto', q.durationMin > q.driveMin
-        ? `${durationLabel(q.driveMin)} (calculamos hasta ${durationLabel(q.durationMin)} por si hay tránsito)`
-        : durationLabel(q.durationMin)),
-      row('Tarifa', `${money(q.ratePerKm)} por km`),
-      row('Precio total', money(q.total), 'total')));
+  function drawRoutes() {
+    if (options.length < 2) { routesBox.replaceChildren(); return; }
+    routesBox.replaceChildren(h('div', { class: 'card' },
+      h('h3', {}, '¿Por dónde querés ir?'),
+      h('p', { class: 'hint' }, 'El precio es por kilómetro de cada camino. Si elegís autopista, se suma el peaje que se paga en el viaje.'),
+      h('div', { class: 'route-options', role: 'group', 'aria-label': 'Caminos posibles' }, options.map(optionCard))));
+  }
+
+  function choose(o) {
+    const prevTime = state.time;
+    current = o;
+    state.routeLabel = o.quote.routeLabel;
+    drawRoutes();
+    drawSlots(prevTime);
+    body.querySelector('.card')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
 
   function paintSlot(btn) {
     const sel = btn.dataset.time === state.time;
@@ -292,48 +308,93 @@ async function renderSlots() {
     btn.querySelector('.st').textContent = sel ? 'Elegido' : `Llegás ${btn.dataset.arrival}`;
   }
   function drawNext(scroll) {
-    if (!state.time) { next.replaceChildren(); return; }
+    if (!state.time || !current) { next.replaceChildren(); return; }
     next.replaceChildren(h('button', { type: 'button', class: 'btn-primary reveal', onclick: () => go('revisar') }, `Seguir con las ${state.time} h`));
     if (scroll) next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
-  let slotsCard;
-  if (av.slots.length) {
-    const grid = h('div', { class: 'slots reveal', role: 'group', 'aria-label': 'Horarios en que te podemos buscar' },
-      av.slots.map((s, i) => {
-        const btn = h('button', {
-          type: 'button', class: 'slot free', 'data-time': s.time, 'data-arrival': s.arrival,
-          onclick: () => {
-            state.time = s.time;
-            save();
-            grid.querySelectorAll('.slot').forEach(paintSlot);
-            live.textContent = `Elegiste las ${s.time}. Tocá Seguir.`;
-            drawNext(true);
-          },
-        }, h('span', {}, s.time), h('span', { class: 'st' }));
-        btn.style.setProperty('--i', i);
-        paintSlot(btn);
-        return btn;
-      }));
-    slotsCard = h('div', { class: 'card reveal' },
-      h('h3', {}, `¿A qué hora te buscamos el ${longDate(state.date).toLowerCase()}?`),
-      h('p', { class: 'hint' }, 'Es la hora en que el chofer va a estar en tu dirección. Solo te mostramos los horarios que puede cumplir para este recorrido.'),
-      grid);
-  } else {
-    slotsCard = h('div', { class: 'notice warn reveal', role: 'alert' },
-      h('strong', {}, `El ${longDate(state.date).toLowerCase()} no hay horarios para este recorrido.`),
-      av.next
-        ? h('p', {}, 'El próximo horario en que te podemos buscar:')
-        : h('p', {}, 'Elegí otro día en el calendario.'),
-      h('div', { class: 'actions' },
-        av.next ? h('button', {
-          type: 'button', class: 'btn-primary',
-          onclick: () => { state.date = av.next.date; state.time = av.next.time; state.month = av.next.date.slice(0, 7); save(); renderSlots(); },
-        }, av.next.label) : null,
-        h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));
+  /** Horarios del camino elegido. Si la hora que había elegido ya no entra, se ofrece la más cercana. */
+  function drawSlots(prevTime) {
+    if (!current) {
+      body.replaceChildren(h('p', { class: 'hint center' }, 'Elegí un camino para ver los horarios.'));
+      next.replaceChildren();
+      return;
+    }
+    const q = current.quote;
+    const av = current.availability;
+    state.quote = q;
+    state.origin.point = q.originPoint;
+    state.dest.point = q.destinationPoint;
+    const notes = [];
+    if (prevTime && !av.slots.some((s) => s.time === prevTime)) {
+      state.time = null;
+      const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+      const nearest = av.slots.slice().sort((x, y) => Math.abs(toMin(x.time) - toMin(prevTime)) - Math.abs(toMin(y.time) - toMin(prevTime)))[0];
+      notes.push(h('div', { class: 'notice warn', role: 'status' },
+        h('strong', {}, `Las ${prevTime} h no entran ${(q.routeLabel || 'por este camino').toLowerCase()}.`),
+        nearest ? h('p', {}, `El horario más cercano es las ${nearest.time} h.`) : h('p', {}, 'Ese día no hay otros horarios para este camino.'),
+        nearest ? h('button', { type: 'button', onclick: () => pick(nearest) }, `Elegir las ${nearest.time} h`) : null));
+    } else if (prevTime) state.time = prevTime;
+    save();
+
+    map.setPoint('origin', q.originPoint, 'Te buscamos acá');
+    map.setPoint('dest', q.destinationPoint, 'Destino');
+    map.setPath(q.path);
+
+    const summary = h('div', { class: 'card' },
+      h('h3', {}, q.routeLabel ? `Tu viaje · ${q.routeLabel}` : 'Tu viaje'),
+      h('dl', { class: 'summary' },
+        row('Distancia por calles', kmLabel(q.distanceKm)),
+        row('Duración estimada en auto', q.durationMin > q.driveMin
+          ? `${durationLabel(q.driveMin)} (calculamos hasta ${durationLabel(q.durationMin)} por si hay tránsito)`
+          : durationLabel(q.durationMin)),
+        row('Viaje', `${money(q.trip)} (${kmLabel(q.distanceKm)} × ${money(q.ratePerKm)})`),
+        row('Peajes', q.tolls.length ? q.tolls.map((t) => `${t.name}: ${t.amountLabel}`).join(' · ') : 'Sin peajes'),
+        row('Total', money(q.trip + q.toll), 'total')));
+
+    let slotsCard;
+    if (av.slots.length) {
+      const grid = h('div', { class: 'slots reveal', role: 'group', 'aria-label': 'Horarios en que te podemos buscar' },
+        av.slots.map((s, i) => {
+          const btn = h('button', {
+            type: 'button', class: 'slot free', 'data-time': s.time, 'data-arrival': s.arrival,
+            onclick: () => pick(s),
+          }, h('span', {}, s.time), h('span', { class: 'st' }));
+          btn.style.setProperty('--i', i);
+          paintSlot(btn);
+          return btn;
+        }));
+      slotsCard = h('div', { class: 'card reveal' },
+        h('h3', {}, `¿A qué hora te buscamos el ${longDate(state.date).toLowerCase()}?`),
+        h('p', { class: 'hint' }, 'Es la hora en que el chofer va a estar en tu dirección. Solo te mostramos los horarios que puede cumplir con este camino.'),
+        grid);
+    } else {
+      slotsCard = h('div', { class: 'notice warn reveal', role: 'alert' },
+        h('strong', {}, `El ${longDate(state.date).toLowerCase()} no hay horarios para este recorrido.`),
+        av.next ? h('p', {}, 'El próximo horario en que te podemos buscar:') : h('p', {}, 'Elegí otro día en el calendario.'),
+        h('div', { class: 'actions' },
+          av.next ? h('button', {
+            type: 'button', class: 'btn-primary',
+            onclick: () => { state.date = av.next.date; state.time = av.next.time; state.month = av.next.date.slice(0, 7); save(); renderSlots(); },
+          }, av.next.label) : null,
+          h('button', { type: 'button', class: 'btn-block', onclick: () => go('dia') }, 'Elegir otro día')));
+    }
+    body.replaceChildren(...notes, slotsCard, summary);
+    drawNext(false);
   }
-  body.replaceChildren(slotsCard, summary);
-  drawNext(false);
+
+  function pick(s) {
+    state.time = s.time;
+    state.slotTotal = s.total ?? null;
+    save();
+    body.querySelectorAll('.slot').forEach(paintSlot);
+    body.querySelector('.notice.warn[role=status]')?.remove();
+    live.textContent = `Elegiste las ${s.time}. Tocá Seguir.`;
+    drawNext(true);
+  }
+
+  drawRoutes();
+  drawSlots(state.time);
 }
 
 // ───────────── Paso 4: revisar y pagar ─────────────
@@ -345,7 +406,28 @@ function renderReview() {
   const name = h('input', { type: 'text', id: 'nombre', autocomplete: 'name', value: state.name || '', 'aria-describedby': 'nombre-error', oninput: (e) => { state.name = e.target.value; save(); } });
   const phone = h('input', { type: 'tel', id: 'cel', autocomplete: 'tel-national', inputmode: 'tel', value: state.phone || '', 'aria-describedby': 'cel-hint cel-error', oninput: (e) => { state.phone = e.target.value; save(); } });
   const methods = config.paymentMethods;
-  const payBtn = h('button', { type: 'submit', class: 'btn-primary' }, `Pagar ${money(q.total)} y reservar`);
+  // Total a pagar = viaje + peajes del camino elegido (a la hora elegida). El servidor lo vuelve a calcular.
+  let total = state.slotTotal ?? (q.trip + q.toll);
+  const payLabel = () => `Pagar ${money(total)} y reservar`;
+  const payBtn = h('button', { type: 'submit', class: 'btn-primary' }, payLabel());
+  const phoneEcho = h('p', { class: 'phone-echo', 'aria-live': 'polite' });
+  const echo = () => {
+    const d = (state.phone || '').replace(/\D/g, '').replace(/^(54)?9?/, '').replace(/^0/, '');
+    phoneEcho.textContent = d.length >= 10
+      ? `Te vamos a confirmar el viaje a este celular: +54 9 ${d.slice(0, d.length - 8)} ${d.slice(-8, -4)}-${d.slice(-4)}. Revisá que esté bien antes de pagar.`
+      : '';
+  };
+  phone.addEventListener('input', echo);
+  echo();
+  const tollRow = row('Peajes', q.tolls.length ? q.tolls.map((t) => `${t.name}: ${t.amountLabel}`).join(' · ') : 'Sin peajes');
+  const totalRow = row('Total a pagar', money(total), 'total');
+  api(`/api/quotes/${q.id}/price?time=${encodeURIComponent(state.time)}`).then((p) => {
+    if (p.pending) { payBtn.disabled = true; payBtn.textContent = 'Peaje a confirmar'; return; }
+    total = p.total;
+    tollRow.querySelector('dd').textContent = p.tolls.length ? p.tolls.map((t) => `${t.name}: ${money(t.amount)}`).join(' · ') : 'Sin peajes';
+    totalRow.querySelector('dd').textContent = money(total);
+    if (!payBtn.disabled) payBtn.textContent = payLabel();
+  }).catch(() => {});
 
   const setErr = (input, box, msg) => {
     box.hidden = !msg;
@@ -374,10 +456,10 @@ function renderReview() {
       location.href = data.checkoutUrl;
     } catch (err) {
       payBtn.disabled = false;
-      payBtn.textContent = `Pagar ${money(q.total)} y reservar`;
+      payBtn.textContent = payLabel();
       if (err.field === 'name') { setErr(name, nameErr, err.message); name.focus(); return; }
       if (err.field === 'phone') { setErr(phone, phoneErr, err.message); phone.focus(); return; }
-      if (err.code === 'quote_expired' || err.code === 'quote_missing') { go('horarios'); return; }
+      if (err.code === 'quote_expired' || err.code === 'quote_missing' || err.code === 'toll_pending') { go('horarios'); return; }
       if (err.code === 'not_available') {
         errors.replaceChildren(unavailableNotice(err));
         errors.querySelector('strong')?.scrollIntoView({ block: 'center' });
@@ -400,15 +482,16 @@ function renderReview() {
         row('Te buscamos a las', `${state.time} h`, null, () => go('horarios')),
         row('Te buscamos en', q.origin, null, () => go('recorrido')),
         row('Vas a', q.destination, null, () => go('recorrido')),
-        row('Distancia', kmLabel(q.distanceKm)),
-        row('Tarifa', `${money(q.ratePerKm)} por km`),
-        row('Total final', money(q.total), 'total'))),
+        q.routeLabel ? row('Camino', q.routeLabel, null, () => go('horarios')) : null,
+        row('Viaje', `${money(q.trip)} (${kmLabel(q.distanceKm)} × ${money(q.ratePerKm)})`),
+        tollRow,
+        totalRow)),
     h('form', { class: 'card', onsubmit: submit, novalidate: true },
       h('h3', {}, 'Tus datos de contacto'),
       h('label', { for: 'nombre' }, 'Nombre y apellido'), name, nameErr,
       h('label', { for: 'cel' }, 'Celular'),
       h('p', { class: 'hint', id: 'cel-hint' }, `Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789.${config.demo?.messaging ? ' El chofer lo usa para comunicarse con vos.' : ' Te avisamos por WhatsApp.'}`),
-      phone, phoneErr,
+      phone, phoneErr, phoneEcho,
       h('h3', {}, 'Pago'),
       h('p', {}, methods.length === 1 ? `Pagás con ${methods[0].label}.` : 'Medios de pago disponibles:'),
       methods.length > 1 ? h('ul', {}, methods.map((m) => h('li', {}, m.label))) : null,
@@ -470,12 +553,19 @@ async function renderStatus() {
     h('dl', { class: 'summary' },
       row('Código de reserva', b.code),
       row('Fecha', b.dateLabel),
-      row('Hora de salida', `${b.time} h`),
+      row('Te buscamos a las', `${b.time} h`),
       row('Te buscamos en', b.origin),
       row('Vas a', b.destination),
+      b.routeLabel ? row('Camino', b.routeLabel) : null,
       b.distanceKm !== null ? row('Distancia', kmLabel(b.distanceKm)) : null,
-      b.rateLabel ? row('Tarifa', `${b.rateLabel} por km`) : null,
-      row('Total', b.totalLabel, 'total')));
+      row('Viaje', b.tripLabel),
+      row('Peajes', b.tollLabel || 'Sin peajes'),
+      row('Celular para avisos', b.passengerPhoneLabel),
+      row(b.status === 'confirmed' ? 'Total abonado' : 'Total a pagar', b.totalLabel, 'total')));
+  // En demo no sale ningún mensaje real: se dice claramente.
+  const demoNote = b.demoPayment || config.demo?.messaging
+    ? h('p', { class: 'pill info demo-note' }, b.demoPayment ? 'Pago simulado · No se enviaron mensajes reales' : 'No se enviaron mensajes reales (WhatsApp todavía no está conectado)')
+    : null;
   const contact = b.businessPhone ? h('p', {}, 'Consultas: ', h('a', { href: `tel:${b.businessPhone.replace(/[^\d+]/g, '')}` }, b.businessPhone)) : null;
   let keepPolling = false;
   let head;
@@ -489,7 +579,8 @@ async function renderStatus() {
       h('h1', { 'data-focus': true }, 'Tu viaje está reservado'),
       h('p', {}, 'Tu código de reserva es'),
       h('p', {}, h('span', { class: 'code' }, b.code)),
-      h('p', {}, config.demo?.messaging ? 'El chofer ya recibió tu reserva. Guardá este código o esta página.' : 'Te mandamos los datos por WhatsApp. Guardá este código.'));
+      h('p', {}, config.demo?.messaging ? 'Guardá este código o esta página.' : 'Te mandamos la confirmación por WhatsApp al celular que ingresaste. Guardá este código.'),
+      demoNote);
     if (sameAsState) { state = { month: state.month }; save(); }
   } else if (b.status === 'conflict') {
     head = h('div', { class: 'notice warn' },
@@ -500,8 +591,9 @@ async function renderStatus() {
     keepPolling = true;
     head = h('div', { class: 'card big-status' },
       h('div', { class: 'spinner', 'aria-hidden': 'true' }),
-      h('h1', { 'data-focus': true }, 'Estamos verificando tu pago'),
-      h('p', {}, 'Puede tardar unos minutos. No hace falta que pagues de nuevo.'),
+      h('h1', { 'data-focus': true }, 'Esperando acreditación'),
+      h('p', {}, 'Mercado Pago todavía está acreditando tu pago. Puede tardar unos minutos. No hace falta que pagues de nuevo.'),
+      demoNote,
       h('p', {}, config.demo?.messaging ? 'Esta página se actualiza sola cuando se acredita. Guardá el link para volver a verla.' : 'Podés cerrar esta página: cuando se acredite te avisamos por WhatsApp.'),
       b.holdExpiresLabel ? h('p', {}, h('strong', {}, `Tu horario está guardado hasta las ${b.holdExpiresLabel} h.`)) : null);
   } else if (b.status === 'hold' && returned && b.paymentStatus === 'none') {

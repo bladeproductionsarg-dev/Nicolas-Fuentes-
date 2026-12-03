@@ -42,7 +42,8 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  app.use(express.json({ limit: '100kb' }));
+  // Se guarda el cuerpo crudo para verificar firmas de webhooks (WhatsApp).
+  app.use(express.json({ limit: '100kb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
   app.use(publicRoutes(deps));

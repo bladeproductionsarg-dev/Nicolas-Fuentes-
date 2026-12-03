@@ -60,7 +60,7 @@ test('reserva exitosa: cotización en el servidor, pago aprobado, confirmación 
     `SELECT n.recipient, n.status, n.attempts, n.body FROM notifications n JOIN bookings b ON b.id = n.booking_id WHERE b.code = $1 ORDER BY recipient`,
     [booking.data.code],
   );
-  assert.deepEqual(rows.map((r) => [r.recipient, r.status, r.attempts]), [['driver', 'failed', 1], ['passenger', 'sent', 1]]);
+  assert.deepEqual(rows.map((r) => [r.recipient, r.status, r.attempts]), [['driver', 'failed', 1], ['passenger', 'simulated', 1]]);
   // El aviso del chofer falla porque todavía no cargó su celular; la reserva sigue confirmada.
   assert.match(rows[1].body, new RegExp(booking.data.code));
   assert.match(rows[0].body, /Rosa Pérez/);
@@ -91,7 +91,7 @@ test('una notificación de pago recibida dos veces genera una sola reserva y un 
   const cookie = login.headers.get('set-cookie').split(';')[0];
   await env.db.query(`UPDATE settings SET driver_phone = '5491155551234'`);
   const r1 = await env.call('POST', `/api/chofer/mensajes/${driverMsg.id}/reintentar`, {}, { cookie });
-  assert.equal(r1.data.status, 'sent');
+  assert.equal(r1.data.status, 'simulated');
   const r2 = await env.call('POST', `/api/chofer/mensajes/${driverMsg.id}/reintentar`, {}, { cookie });
   assert.equal(r2.data.status, 'not_retryable');
   const passengerMsg = (await env.db.query(`SELECT n.id FROM notifications n JOIN bookings b ON b.id = n.booking_id WHERE b.code = $1 AND recipient = 'passenger'`, [booking.data.code])).rows[0];
