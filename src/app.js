@@ -38,7 +38,7 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
     // Los mosaicos de OpenStreetMap exigen saber desde qué sitio se piden (solo el dominio, sin la ruta).
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; style-src 'self'; font-src 'self' https://cdn.jsdelivr.net; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'self' https://www.mercadopago.com.ar https://sandbox.mercadopago.com.ar");
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
@@ -54,6 +54,8 @@ export function createApp({ db, cfg, maps, mpFactory, mpFetch, messenger, push }
 
   // Leaflet (mapa) servido desde el propio sitio.
   app.use('/vendor/leaflet', express.static(path.join(here, '..', 'node_modules', 'leaflet', 'dist'), { maxAge: '7d' }));
+  // Fuentes e íconos casi nunca cambian: el celular los guarda una semana y no los vuelve a pedir.
+  app.use('/fonts', express.static(path.join(publicDir, 'fonts'), { maxAge: '30d', immutable: true }));
   app.use(express.static(publicDir, { index: 'index.html', extensions: ['html'], maxAge: '5m' }));
   app.get('/reserva/:code', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
   app.get(['/chofer', '/chofer/*'], (req, res) => res.sendFile(path.join(publicDir, 'chofer', 'index.html')));

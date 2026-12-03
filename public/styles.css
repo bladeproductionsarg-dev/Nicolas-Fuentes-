@@ -4,9 +4,9 @@
   cuerpo de 17 px, contraste AA o superior, objetivos táctiles de 48 px, foco visible.
   Movimiento: solo como respuesta a una acción (cambio de paso, de mes, selección, confirmación).
 */
-@font-face { font-family: "Plex"; src: url("https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/files/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/files/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/files/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("/fonts/plex-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("/fonts/plex-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("/fonts/plex-600.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
 
 :root {
   --paper: #ffffff;
@@ -167,6 +167,9 @@ legend.label { margin-top: 0; }
 .combo { position: relative; }
 .combo-list { list-style: none; margin: .35rem 0 0; padding: .25rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); box-shadow: var(--shadow-pop); transform-origin: top center; animation: pop 180ms var(--ease); }
 .combo-list[hidden] { display: none; }
+.combo-loading { display: flex; align-items: center; gap: .5rem; margin: .5rem 0 0; color: var(--ink-3); font-size: .9375rem; }
+.combo-loading[hidden] { display: none; }
+.dot-spin { width: 1rem; height: 1rem; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 800ms linear infinite; }
 .combo-list li { padding: .65rem .75rem; border-radius: var(--r-sm); cursor: pointer; transition: background-color 120ms var(--ease); }
 .combo-list li[aria-selected=true], .combo-list li:hover { background: var(--accent-soft); }
 .combo-list .main { font-weight: 500; display: block; }

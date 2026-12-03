@@ -1,6 +1,6 @@
 // Utilidades compartidas por la página del pasajero y el panel del chofer.
 
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, signal } = {}) {
   let res;
   try {
     res = await fetch(path, {
@@ -8,8 +8,10 @@ export async function api(path, { method = 'GET', body } = {}) {
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
       credentials: 'same-origin',
+      signal,
     });
-  } catch {
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e;
     const err = new Error('No hay conexión. Revisá internet y probá de nuevo.');
     err.code = 'network';
     throw err;
@@ -129,12 +131,15 @@ export function checkIcon() {
  * Campo de dirección con sugerencias (patrón combobox accesible).
  * onPick(place|null) se llama al elegir o al borrar la elección.
  */
+const suggestionCache = new Map();
+
 export function addressField({ id, label, hint, value, onPick, placeholder }) {
   let session = uuid();
   let items = [];
   let active = -1;
   let timer = null;
   let picked = value?.id ? value : null;
+  let inflight = null;
 
   const listId = `${id}-lista`;
   const errId = `${id}-error`;
@@ -145,9 +150,10 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
   });
   const list = h('ul', { class: 'combo-list', id: listId, role: 'listbox', hidden: true, 'aria-label': `Sugerencias para ${label}` });
   const status = h('p', { class: 'visually-hidden', 'aria-live': 'polite' });
+  const searching = h('p', { class: 'combo-loading', hidden: true }, h('span', { class: 'dot-spin', 'aria-hidden': 'true' }), 'Buscando direcciones…');
   const error = h('p', { class: 'field-error', id: errId, hidden: true });
   const pickedBox = h('div', { class: 'picked', hidden: true });
-  const combo = h('div', { class: 'combo' }, input, list);
+  const combo = h('div', { class: 'combo' }, input, searching, list);
   const root = h('div', { class: 'field' },
     h('label', { for: id }, label),
     h('p', { class: 'hint', id: `${id}-hint` }, hint || 'Escribí calle y número (y la localidad si no aparece, por ejemplo: San Martín 100, Morón) y elegí la dirección de la lista.'),
@@ -192,10 +198,19 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
   }
   async function search() {
     const q = input.value.trim();
-    if (q.length < 3) { items = []; render(); return; }
+    inflight?.abort();
+    if (q.length < 3) { items = []; searching.hidden = true; render(); return; }
+    const key = q.toLowerCase().replace(/\s+/g, ' ');
+    let suggestions = suggestionCache.get(key);
     try {
-      const { suggestions } = await api(`/api/places?q=${encodeURIComponent(q)}&session=${session}`);
+      if (!suggestions) {
+        searching.hidden = false;
+        inflight = new AbortController();
+        ({ suggestions } = await api(`/api/places?q=${encodeURIComponent(q)}&session=${session}`, { signal: inflight.signal }));
+        if (suggestions.length) suggestionCache.set(key, suggestions);
+      }
       if (input.value.trim() !== q) return;
+      searching.hidden = true;
       items = suggestions;
       active = -1;
       render();
@@ -203,6 +218,8 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
       if (!items.length) setError('No encontramos esa dirección. Probá escribir calle y número, y la localidad.');
       else setError(null);
     } catch (e) {
+      if (e?.name === 'AbortError') return;
+      searching.hidden = true;
       setError(e.message);
     }
   }
@@ -215,7 +232,9 @@ export function addressField({ id, label, hint, value, onPick, placeholder }) {
   input.addEventListener('input', () => {
     if (picked) { picked = null; onPick(null); }
     clearTimeout(timer);
-    timer = setTimeout(search, 300);
+    const q = input.value.trim();
+    // Si ya está en memoria se muestra al instante; si no, se espera a que deje de tipear un momento.
+    timer = setTimeout(search, suggestionCache.has(q.toLowerCase().replace(/\s+/g, ' ')) ? 0 : 250);
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' && items.length) { active = (active + 1) % items.length; render(); e.preventDefault(); }
@@ -264,6 +283,10 @@ export function routeMap(el) {
     origin: { radius: 9, color: '#ffffff', weight: 3, fillColor: '#26313d', fillOpacity: 1 },
     dest: { radius: 9, color: '#ffffff', weight: 3, fillColor: '#3b5b7a', fillOpacity: 1 },
   };
+
+  // El mapa se va bajando en segundo plano mientras la persona escribe las direcciones.
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 600));
+  idle(() => loadLeaflet());
 
   let creating = null;
   // Una sola creación aunque se pidan varios puntos a la vez (al volver a esta pantalla).

@@ -14,7 +14,26 @@ const UA = 'reservas-viajes/1.0 (https://github.com/bladeproductionsarg-dev/Nico
 
 const titleCase = (s) => String(s || '').toLowerCase().replace(/(^|[\s(/-])([a-záéíóúñü])/g, (m, a, b) => a + b.toUpperCase());
 
+/** Memoria corta: la misma búsqueda o el mismo recorrido no se vuelven a pedir afuera. */
+function memo(limit, ttlMs) {
+  const m = new Map();
+  return {
+    get(k) {
+      const e = m.get(k);
+      if (!e) return undefined;
+      if (Date.now() > e.t) { m.delete(k); return undefined; }
+      return e.v;
+    },
+    set(k, v) {
+      if (m.size >= limit) m.delete(m.keys().next().value);
+      m.set(k, { v, t: Date.now() + ttlMs });
+    },
+  };
+}
+
 export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat: -34.61, lng: -58.44 }, fetchImpl = fetch }) {
+  const placesCache = memo(500, 30 * 60 * 1000);
+  const routeCache = memo(300, 30 * 60 * 1000);
   const sign = (payload) => crypto.createHmac('sha256', `places:${secret}`).update(payload).digest('base64url').slice(0, 22);
 
   function makeId(place) {
@@ -34,8 +53,8 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
     }
   }
 
-  async function getJson(url) {
-    const res = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+  async function getJson(url, timeoutMs = 8000) {
+    const res = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }
@@ -46,9 +65,9 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
     if (!/\d/.test(street)) return [];
     const localidad = rest.join(' ').trim();
     const lists = await Promise.all(provinces.map((prov) => {
-      const q = new URLSearchParams({ direccion: street.trim(), provincia: prov, max: '80', aplanar: 'true', campos: 'completo' });
+      const q = new URLSearchParams({ direccion: street.trim(), provincia: prov, max: '30', aplanar: 'true', campos: 'completo' });
       if (localidad.length >= 3) q.set('localidad', localidad);
-      return getJson(`${GEOREF}?${q}`).then((d) => d.direcciones || []).catch(() => []);
+      return getJson(`${GEOREF}?${q}`, 4000).then((d) => d.direcciones || []).catch(() => []);
     }));
     const flat = (d) => ({
       lat: d.ubicacion_lat ?? d.ubicacion?.lat,
@@ -88,7 +107,7 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
 
   async function photon(query) {
     const q = new URLSearchParams({ q: query, limit: '8', lat: String(center.lat), lon: String(center.lng), bbox: '-73.6,-55.1,-53.6,-21.7' });
-    const data = await getJson(`${PHOTON}?${q}`).catch(() => ({ features: [] }));
+    const data = await getJson(`${PHOTON}?${q}`, 4000).catch(() => ({ features: [] }));
     return (data.features || [])
       .filter((f) => f.properties?.countrycode === 'AR' && f.geometry?.coordinates)
       .map((f) => {
@@ -108,7 +127,10 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
   return {
     name: 'osm',
     async autocomplete(query) {
-      const q = query.trim();
+      const q = query.trim().replace(/\s+/g, ' ');
+      const key = q.toLowerCase();
+      const hit = placesCache.get(key);
+      if (hit) return hit;
       const [a, b] = await Promise.all([georef(q), /\d/.test(q.split(',')[0]) ? Promise.resolve([]) : photon(q)]);
       const seen = new Set();
       const out = [];
@@ -123,6 +145,7 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
         out.push({ id: makeId({ label: `${x.main}, ${x.secondary}`, lat: x.lat, lng: x.lng, precise: x.precise }), main: x.main, secondary: x.secondary });
         if (out.length === 6) break;
       }
+      if (out.length) placesCache.set(key, out);
       return out;
     },
     async resolve(id) {
@@ -133,6 +156,9 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
     },
     async route(origin, dest) {
       if (Math.abs(origin.lat - dest.lat) < 1e-4 && Math.abs(origin.lng - dest.lng) < 1e-4) return { ok: false, code: 'same_place' };
+      const rkey = `${origin.lat.toFixed(5)},${origin.lng.toFixed(5)};${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
+      const cached = routeCache.get(rkey);
+      if (cached) return cached;
       let data;
       try {
         data = await getJson(`${OSRM}/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?overview=simplified&geometries=geojson&alternatives=false`);
@@ -144,7 +170,9 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
       const coords = r.geometry?.coordinates || [];
       const step = Math.max(1, Math.ceil(coords.length / 300));
       const path = coords.filter((_, i) => i % step === 0 || i === coords.length - 1).map(([lng, lat]) => [+lat.toFixed(5), +lng.toFixed(5)]);
-      return { ok: true, distanceMeters: Math.round(r.distance), durationSeconds: Math.round(r.duration), path };
+      const result = { ok: true, distanceMeters: Math.round(r.distance), durationSeconds: Math.round(r.duration), path };
+      routeCache.set(rkey, result);
+      return result;
     },
   };
 }
