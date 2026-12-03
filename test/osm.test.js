@@ -16,6 +16,8 @@ function fakeFetch(url) {
         // Esa altura no existe en Balvanera: Georef no la ubica → se descarta.
         { calle_nombre: 'AV CORRIENTES', altura_valor: 1234, localidad_censal_nombre: 'Balvanera', provincia_id: '02', ubicacion_lat: null, ubicacion_lon: null },
         { calle_nombre: 'AV CORRIENTES', altura_valor: 1234, localidad_censal_nombre: 'San Nicolás', departamento_nombre: 'Comuna 1', provincia_id: '02', ubicacion_lat: -34.6038563, ubicacion_lon: -58.3841901 },
+        // Coincidencia parcial de Georef (otra calle): se descarta si hay una exacta.
+        { calle_nombre: 'CORREA', altura_valor: 1234, localidad_censal_nombre: 'Núñez', provincia_id: '02', ubicacion_lat: -34.55, ubicacion_lon: -58.46 },
       ] });
     }
     return json({ direcciones: [] });

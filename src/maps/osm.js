@@ -68,10 +68,20 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
         const altura = d.altura_valor;
         const loc = d.localidad_nombre || d.localidad_censal_nombre || d.departamento_nombre;
         const zona = d.provincia_id === '02' ? `${titleCase(loc)}, CABA` : [titleCase(loc), d.departamento_nombre && d.departamento_nombre !== loc ? titleCase(d.departamento_nombre) : null, 'Buenos Aires'].filter(Boolean).join(', ');
-        return { main: `${calle} ${altura}`, secondary: zona, lat: d.lat, lng: d.lon, precise: true };
+        return { main: `${calle} ${altura}`, secondary: zona, lat: d.lat, lng: d.lon, precise: true, score: matchScore(street, d.calle_nombre) };
       })
-      // Primero las más cercanas a la zona de servicio (el AMBA por defecto).
+      .filter((x, _, all) => x.score >= Math.max(...all.map((y) => y.score)) - 0.001)
+      // Primero las que coinciden con lo escrito y, entre ellas, las más cercanas a la zona de servicio.
       .sort((x, y) => dist2(x) - dist2(y));
+  }
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const STOP = new Set(['av', 'avenida', 'calle', 'de', 'del', 'la', 'las', 'los', 'el', 'pje', 'pasaje', 'gral', 'general', 'dr', 'ing', 'grl']);
+  /** Qué parte de las palabras escritas aparecen enteras en el nombre de la calle (0 a 1). */
+  function matchScore(typed, calle) {
+    const words = norm(typed).replace(/[\d.,]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w));
+    if (!words.length) return 1;
+    const have = new Set(norm(calle).replace(/[.,]/g, ' ').split(/\s+/));
+    return words.filter((w) => have.has(w)).length / words.length;
   }
   const dist2 = (p) => (p.lat - center.lat) ** 2 + ((p.lng - center.lng) * Math.cos((center.lat * Math.PI) / 180)) ** 2;
   const shortArea = (txt) => String(txt || '').replace(/Ciudad Autónoma de Buenos Aires/gi, 'CABA');
