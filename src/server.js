@@ -11,6 +11,9 @@ if (missing.length) {
   process.exit(1);
 }
 
+if (cfg.neonUrlProblem) {
+  console.warn(`NEON_DATABASE_URL ${cfg.neonUrlProblem}. Se sigue usando la base anterior (DATABASE_URL). Volvé a copiar la "Connection string" de Neon y pegala completa.`);
+}
 const db = createPool(cfg.databaseUrl);
 await migrate(db);
 

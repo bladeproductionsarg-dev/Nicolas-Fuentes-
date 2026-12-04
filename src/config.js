@@ -2,6 +2,24 @@
 // Cada integración funciona en modo real si tiene credenciales, o en modo demostración si no.
 // Con APP_ENV=production no se permite ningún modo demostración.
 
+/**
+ * Saca la dirección postgres:// de lo que se pegó (por ejemplo, si vino con `psql '…'` o comillas) y comprueba
+ * que tenga un servidor real. Devuelve { url } o { problem } (sin mostrar la dirección, que lleva la contraseña).
+ */
+export function postgresUrlFrom(raw) {
+  if (!raw) return { url: '' };
+  const m = String(raw).match(/postgres(?:ql)?:\/\/[^\s'"`]+/);
+  if (!m) return { url: '', problem: 'no contiene una dirección que empiece con postgresql://' };
+  try {
+    const u = new URL(m[0]);
+    if (!u.hostname.includes('.')) return { url: '', problem: `el servidor "${u.hostname}" no parece válido` };
+    if (!u.password) return { url: '', problem: 'le falta la contraseña (copiala con el botón de copiar de Neon)' };
+    return { url: m[0] };
+  } catch {
+    return { url: '', problem: 'no es una dirección válida' };
+  }
+}
+
 function env(name, fallback = '') {
   const v = process.env[name];
   return v === undefined || v === '' ? fallback : v;
@@ -9,12 +27,14 @@ function env(name, fallback = '') {
 
 export function loadConfig(overrides = {}) {
   const appEnv = env('APP_ENV', 'demo');
+  const { url: neonUrl, problem: neonUrlProblem } = postgresUrlFrom(env('NEON_DATABASE_URL'));
   const cfg = {
     appEnv,
     port: Number(env('PORT', '3000')),
-    // Si está NEON_DATABASE_URL, la app usa esa base (y al primer arranque copia todo desde DATABASE_URL).
-    databaseUrl: env('NEON_DATABASE_URL') || env('DATABASE_URL'),
-    copyFromDatabaseUrl: env('NEON_DATABASE_URL') && env('DATABASE_URL') !== env('NEON_DATABASE_URL') ? env('DATABASE_URL') : '',
+    // Si está NEON_DATABASE_URL (y es válida), la app usa esa base y al primer arranque copia todo desde DATABASE_URL.
+    databaseUrl: neonUrl || env('DATABASE_URL'),
+    copyFromDatabaseUrl: neonUrl && env('DATABASE_URL') && env('DATABASE_URL') !== neonUrl ? env('DATABASE_URL') : '',
+    neonUrlProblem,
     publicUrl: env('PUBLIC_URL', env('RENDER_EXTERNAL_URL', `http://localhost:${env('PORT', '3000')}`)).replace(/\/$/, ''),
     sessionSecret: env('SESSION_SECRET', appEnv === 'production' ? '' : 'solo-para-demo-no-usar-en-produccion'),
     driverPassword: env('DRIVER_PASSWORD', appEnv === 'production' ? '' : 'demo1234'),
