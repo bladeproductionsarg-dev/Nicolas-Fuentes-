@@ -235,7 +235,7 @@ Publicada en https://reservas-viajes.onrender.com (panel: `/chofer`).
 
 **Sin costo:**
 - El plan gratuito de Render apaga la app tras 15 minutos sin visitas. `.github/workflows/mantener-activa.yml` la visita cada 10 minutos para que no se duerma (un servicio prendido todo el mes entra en las 750 horas gratuitas).
-- La base gratuita de Render vence a los 30 días. Para no perder datos, crear un proyecto gratuito en [Neon](https://neon.com) (sin vencimiento) y pegar su cadena de conexión en Render → *Environment* → `DATABASE_URL` (agregando `DATABASE_SSL=true`). La app no consulta la base cuando no hay uso, así que Neon puede dormirse y no gasta horas. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
+- La base gratuita de Render vence a los 30 días. Para no perder datos: crear un proyecto gratuito en [Neon](https://neon.com) (sin vencimiento, región AWS US East, la misma que Render) y pegar su cadena de conexión en Render → *Environment* → **`NEON_DATABASE_URL`**. Al reiniciar, la app usa Neon y, la primera vez, copia sola todos los datos desde la base anterior (`DATABASE_URL`); queda registrado en la tabla `db_copy_log` y nunca pisa una base que ya tenga reservas. La app no consulta la base cuando no hay uso, así que Neon puede dormirse y no gasta horas. Para producción: `APP_ENV=production`, `PUBLIC_URL=https://…`, `DRIVER_PASSWORD` (10+ caracteres) y todas las credenciales; si falta alguna, la app no arranca y dice cuál.
 
 Funciona en cualquier servicio con Node 20+ y PostgreSQL 13+ (Railway, Fly.io, un VPS…): `npm install --omit=dev && npm start`. Las migraciones se aplican solas al arrancar.
 

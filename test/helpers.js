@@ -58,7 +58,7 @@ export async function startEnv({ cfgOverrides = {}, payments, mpFetch, messenger
     return { quote: q.data, booking: b };
   }
 
-  return { db, cfg, app, url, call, stop, hold };
+  return { db, cfg, app, url, call, stop, hold, pg, pgUrl: (name) => `postgres://test:test@localhost:${port}/${name}` };
 }
 
 export const checkoutIdOf = (booking) => booking.data.checkoutUrl.split('/').pop();

@@ -1,5 +1,6 @@
 import { loadConfig, validateConfig } from './config.js';
 import { createPool, migrate } from './db.js';
+import { copyDatabase } from './db-copy.js';
 import { createApp } from './app.js';
 import { getSettings, updateSettings } from './settings.js';
 
@@ -12,6 +13,20 @@ if (missing.length) {
 
 const db = createPool(cfg.databaseUrl);
 await migrate(db);
+
+// Traspaso a la base nueva (Neon): se copia todo una sola vez desde la base anterior.
+if (cfg.copyFromDatabaseUrl) {
+  const old = createPool(cfg.copyFromDatabaseUrl);
+  try {
+    console.log('Base de datos nueva configurada: revisando si hay que copiar los datos…');
+    const r = await copyDatabase(old, db, { log: (m) => console.log(m) });
+    console.log(r.copied ? 'Copia terminada.' : `No hacía falta copiar (${r.reason}).`);
+  } catch (err) {
+    console.warn('No se pudo copiar desde la base anterior:', err.message);
+  } finally {
+    await old.end().catch(() => {});
+  }
+}
 if (cfg.businessName) {
   const s = await getSettings(db);
   if (s.business_name === 'Viajes Privados') await updateSettings(db, { business_name: cfg.businessName });

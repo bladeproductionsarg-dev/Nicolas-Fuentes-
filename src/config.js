@@ -12,7 +12,9 @@ export function loadConfig(overrides = {}) {
   const cfg = {
     appEnv,
     port: Number(env('PORT', '3000')),
-    databaseUrl: env('DATABASE_URL'),
+    // Si está NEON_DATABASE_URL, la app usa esa base (y al primer arranque copia todo desde DATABASE_URL).
+    databaseUrl: env('NEON_DATABASE_URL') || env('DATABASE_URL'),
+    copyFromDatabaseUrl: env('NEON_DATABASE_URL') && env('DATABASE_URL') !== env('NEON_DATABASE_URL') ? env('DATABASE_URL') : '',
     publicUrl: env('PUBLIC_URL', env('RENDER_EXTERNAL_URL', `http://localhost:${env('PORT', '3000')}`)).replace(/\/$/, ''),
     sessionSecret: env('SESSION_SECRET', appEnv === 'production' ? '' : 'solo-para-demo-no-usar-en-produccion'),
     driverPassword: env('DRIVER_PASSWORD', appEnv === 'production' ? '' : 'demo1234'),

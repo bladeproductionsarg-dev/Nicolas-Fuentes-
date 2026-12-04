@@ -9,10 +9,12 @@ pg.types.setTypeParser(1700, (v) => (v === null ? null : Number(v)));
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export function createPool(databaseUrl) {
-  const ssl = /sslmode=require/.test(databaseUrl) || process.env.DATABASE_SSL === 'true'
+  const ssl = /sslmode=require|neon\.tech/.test(databaseUrl) || process.env.DATABASE_SSL === 'true'
     ? { rejectUnauthorized: false }
     : undefined;
-  const pool = new pg.Pool({ connectionString: databaseUrl, ssl, max: 10 });
+  // Neon agrega channel_binding=require a su dirección; el cliente lo negocia solo, así que se quita.
+  const connectionString = databaseUrl.replace(/([?&])channel_binding=[^&]*&?/, '$1').replace(/[?&]$/, '');
+  const pool = new pg.Pool({ connectionString, ssl, max: 10 });
   // Un error en una conexión inactiva (p. ej. reinicio de la base) no debe tirar abajo el servidor.
   pool.on('error', (err) => console.warn('PostgreSQL:', err.message));
   return pool;
