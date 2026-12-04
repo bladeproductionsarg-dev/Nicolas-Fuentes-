@@ -5,6 +5,7 @@ import { getSettings } from './settings.js';
 import { expireHolds } from './availability.js';
 import { checkTrip, lockAgenda, routeAvailability, REASON_MESSAGES, suggestion, withBuffer } from './schedule.js';
 import { resolveCrossings, loadRates, priceCrossings } from './tolls.js';
+import { activeReports, roadHits } from './roads.js';
 import { enqueueNotifications, dispatchPending } from './messaging/index.js';
 import {
   now as clockNow, localToDate, localParts, addMinutes, formatLongDate, formatTime, formatArs,
@@ -66,39 +67,52 @@ async function resolvePlaces(maps, originId, destinationId, sessionToken) {
 }
 
 const hasToll = (r) => r.booths?.length > 0 || r.tollsUnknown;
+const isMotorway = (r) => r.motorway || hasToll(r);
+// Un camino es una alternativa viable a otro si no tarda más de 50 % ni más de 15 minutos extra.
+const viableVs = (alt, base) => alt.durationSeconds <= base.durationSeconds * 1.5 && alt.durationSeconds <= base.durationSeconds + 15 * 60;
 
 /**
- * Caminos que se le ofrecen al pasajero: el más rápido y, si hay, una alternativa razonable que se diferencie
- * en el peaje (por ejemplo, autopista con peaje y calles internas sin peaje).
+ * Caminos que se le ofrecen al pasajero:
+ * - Se descarta un camino que pasa por tramos que Nicolás marcó en mal estado si hay otro viable, del mismo tipo
+ *   (con o sin peaje), que pasa por menos tramos marcados.
+ * - De los que quedan: el más rápido y, si hay, una alternativa razonable que se diferencie en el peaje.
  */
-function pickRoutes(all) {
+export function pickRoutes(all) {
   const ok = all.filter((r) => r.ok).sort((a, b) => a.durationSeconds - b.durationSeconds);
   if (!ok.length) return all.slice(0, 1);
-  const [fastest] = ok;
-  const alt = ok.slice(1).find((r) => hasToll(r) !== hasToll(fastest) && r.durationSeconds <= fastest.durationSeconds * 2);
+  const pool = ok.filter((r) => !(r.hits?.length && ok.some((o) => o !== r && hasToll(o) === hasToll(r) && (o.hits?.length || 0) < r.hits.length && viableVs(o, r))));
+  const [fastest] = pool;
+  const alt = pool.slice(1).find((r) => hasToll(r) !== hasToll(fastest) && r.durationSeconds <= fastest.durationSeconds * 2);
   return alt ? [fastest, alt] : [fastest];
 }
 
-function routeLabel(r, other) {
-  if (r.motorway || hasToll(r)) return `Por autopista${r.motorwayName ? ` (${r.motorwayName})` : ''}`;
-  if (other && !(other.motorway || hasToll(other))) return r.mainRoad ? `Por ${r.mainRoad}` : 'Por calles internas';
+function routeLabel(r, others) {
+  if (isMotorway(r)) return `Por autopista${r.motorwayName ? ` (${r.motorwayName})` : ''}`;
+  // Si hay más de un camino sin autopista, se los distingue por la calle principal.
+  if (others.some((o) => !isMotorway(o)) && r.mainRoad) return `Por ${r.mainRoad}`;
   return 'Por calles internas';
 }
 
-/** Cotiza los caminos posibles. Cada opción es una cotización con su viaje, sus peajes y su total. */
-export async function createRouteOptions({ db, maps }, { originId, destinationId, sessionToken }) {
+/**
+ * Cotiza los caminos posibles. Cada opción es una cotización con su viaje, sus peajes, su total y los tramos
+ * marcados que atraviesa. Con `all`, devuelve todos los caminos (para que el chofer los compare).
+ */
+export async function createRouteOptions({ db, maps }, { originId, destinationId, sessionToken }, { all: everyRoute = false } = {}) {
   const [o, d] = await resolvePlaces(maps, originId, destinationId, sessionToken);
   const settings = await getSettings(db);
-  const all = maps.routes ? await maps.routes(o, d) : [await maps.route(o, d)];
-  const chosen = pickRoutes(all);
+  const routes = maps.routes ? await maps.routes(o, d) : [await maps.route(o, d)];
+  const reports = await activeReports(db);
+  for (const r of routes) if (r.ok) r.hits = roadHits(r.geometry || r.path, reports);
+  const chosen = everyRoute ? routes.filter((r) => r.ok).sort((a, b) => a.durationSeconds - b.durationSeconds).slice(0, 3) : pickRoutes(routes);
   if (!chosen[0]?.ok) {
-    if (chosen[0]?.code === 'same_place') throw new AppError(422, 'same_place', 'La dirección de partida y la de destino son la misma. Corregí una de las dos.', { field: 'destination' });
+    const first = routes[0];
+    if (first?.code === 'same_place') throw new AppError(422, 'same_place', 'La dirección de partida y la de destino son la misma. Corregí una de las dos.', { field: 'destination' });
     throw new AppError(422, 'no_route', 'No pudimos calcular un recorrido en auto entre esas dos direcciones. Revisá que las dos sean correctas.', { field: 'destination' });
   }
   const group = crypto.randomUUID();
   const rate = Number(settings.rate_per_km);
   const options = [];
-  for (const [i, route] of chosen.entries()) {
+  for (const route of chosen) {
     const crossings = await resolveCrossings(db, route.booths || []);
     const price = priceCrossings(crossings, await loadRates(db, crossings.map((c) => c.plazaId)));
     const pending = price.pending || Boolean(route.tollsUnknown);
@@ -109,12 +123,12 @@ export async function createRouteOptions({ db, maps }, { originId, destinationId
     const trip = Math.round(km * rate);
     const { rows } = await db.query(
       `INSERT INTO quotes (origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng, distance_km, duration_min, rate_per_km,
-                           total_ars, maps_provider, expires_at, drive_min, route_label, route_group, trip_ars, tolls, toll_pending)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+                           total_ars, maps_provider, expires_at, drive_min, route_label, route_group, trip_ars, tolls, toll_pending, road_hits)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
       [o.label, o.lat, o.lng, d.label, d.lat, d.lng, km, durationMin, rate, trip + (pending ? 0 : price.total), maps.name,
-        addMinutes(clockNow(), 45), driveMin, routeLabel(route, chosen[1 - i]), group, trip,
+        addMinutes(clockNow(), 45), driveMin, routeLabel(route, chosen.filter((x) => x !== route)), group, trip,
         JSON.stringify(crossings.map((c) => ({ ...c, unknown: false })).concat(route.tollsUnknown && !crossings.length ? [{ plazaId: null, name: 'Peaje de autopista', direction: 'ambos', unknown: true }] : [])),
-        pending],
+        pending, JSON.stringify(route.hits || [])],
     );
     // El trazado del recorrido no se guarda: solo se usa para dibujarlo en el mapa.
     options.push({ ...rows[0], path: route.path || null, price });
@@ -248,13 +262,13 @@ export async function createBookingAndCheckout(deps, input) {
             `INSERT INTO bookings (code, access_token, source, status, start_at, end_at, occupied, hold_expires_at,
                                    passenger_name, passenger_phone, origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng,
                                    distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id,
-                                   route_label, trip_ars, toll_ars, tolls)
-             VALUES ($1,$2,'web','hold',$3,$4,tstzrange($3,$5),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+                                   route_label, trip_ars, toll_ars, tolls, road_hits)
+             VALUES ($1,$2,'web','hold',$3,$4,tstzrange($3,$5),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
              RETURNING *`,
             [newCode(), newToken(), start, fit.end, fit.occEnd, holdUntil, name, phone,
               quote.origin_label, quote.origin_lat, quote.origin_lng, quote.dest_label, quote.dest_lat, quote.dest_lng,
               quote.distance_km, quote.duration_min, quote.rate_per_km, price.total, settings.margin_min, quote.id,
-              quote.route_label, price.trip, price.toll, JSON.stringify(price.items)],
+              quote.route_label, price.trip, price.toll, JSON.stringify(price.items), JSON.stringify(quote.road_hits || [])],
           );
           return rows[0];
         } catch (err) {
@@ -572,6 +586,10 @@ export function driverBookingView(b) {
     tripLabel: b.trip_ars === null || b.trip_ars === undefined ? null : formatArs(b.trip_ars),
     tollLabel: Number(b.toll_ars) ? formatArs(b.toll_ars) : null,
     tolls: (b.tolls || []).map((t) => ({ name: t.name, amountLabel: t.amount === null ? 'a confirmar' : formatArs(t.amount) })),
+    tollFree: b.route_label ? !(b.tolls || []).length : null,
+    destLat: b.dest_lat,
+    destLng: b.dest_lng,
+    roadHits: b.road_hits || [],
     holdExpiresLabel: b.status === 'hold' ? formatTime(b.hold_expires_at) : null,
     notes: b.notes,
     reviewReason: b.review_reason,
@@ -616,6 +634,7 @@ export async function createDriverTrip({ db }, input) {
   const payment = ['cash', 'paid_offline'].includes(input.paymentStatus) ? input.paymentStatus : 'cash';
   const end = addMinutes(start, durationMin);
   const occEnd = addMinutes(end, settings.margin_min);
+  const driverPrice = quote ? await priceQuoteAt(db, quote, input.time) : null;
 
   const { rows: blk } = await db.query('SELECT reason FROM blocks WHERE period && tstzrange($1, $2) LIMIT 1', [start, occEnd]);
   if (blk.length && !input.ignoreBlocks) throw new AppError(409, 'blocked', 'Ese horario está bloqueado en tu agenda. Quitá el bloqueo primero.');
@@ -629,13 +648,15 @@ export async function createDriverTrip({ db }, input) {
         const { rows } = await c.query(
           `INSERT INTO bookings (code, access_token, source, status, payment_status, start_at, end_at, occupied,
                                  passenger_name, passenger_phone, origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng,
-                                 distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id, notes, confirmed_at)
-           VALUES ($1,$2,'driver','confirmed',$3,$4,$5,tstzrange($4,$6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+                                 distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id, notes, confirmed_at,
+                                 route_label, trip_ars, toll_ars, tolls, road_hits)
+           VALUES ($1,$2,'driver','confirmed',$3,$4,$5,tstzrange($4,$6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
            RETURNING *`,
           [newCode(), newToken(), payment, start, end, occEnd, name, phone,
             origin, quote?.origin_lat ?? null, quote?.origin_lng ?? null, dest, quote?.dest_lat ?? null, quote?.dest_lng ?? null,
             quote?.distance_km ?? null, durationMin, quote?.rate_per_km ?? null, total, settings.margin_min, quote?.id ?? null,
-            String(input.notes || '').slice(0, 500) || null, clockNow()],
+            String(input.notes || '').slice(0, 500) || null, clockNow(),
+            quote?.route_label ?? null, driverPrice?.trip ?? null, driverPrice?.toll ?? 0, JSON.stringify(driverPrice?.items ?? []), JSON.stringify(quote?.road_hits ?? [])],
         );
         return driverBookingView(rows[0]);
       } catch (err) {

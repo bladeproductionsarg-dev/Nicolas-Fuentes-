@@ -1,4 +1,5 @@
 // Panel privado del chofer.
+import { wazeUrl, googleUrl } from '../nav.js';
 import { api, h, $, fill, animate, icon, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '../ui.js';
 
 const main = $('#contenido');
@@ -59,15 +60,55 @@ const PAY = {
   refunded: ['err', 'Pago devuelto'],
 };
 
-// Google Maps con indicaciones en auto. Se usan las coordenadas exactas si las hay; si no, la dirección escrita.
-const placeOf = (lat, lng, label) => (lat != null && lng != null ? `${lat},${lng}` : label);
-/** Desde donde está el chofer hasta el punto donde busca al pasajero. */
-function pickupUrl(t) {
-  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(placeOf(t.originLat, t.originLng, t.origin))}`;
+// Google Maps (alternativa): desde donde está el chofer hasta la búsqueda, y el viaje completo A → B.
+const pickupUrl = (t) => googleUrl({ lat: t.originLat, lng: t.originLng, label: t.origin });
+const tripUrl = (t) => googleUrl({ lat: t.destLat, lng: t.destLng, label: t.destination }, { lat: t.originLat, lng: t.originLng, label: t.origin });
+
+// ───────── Navegación (Waze, con Google Maps como alternativa) ─────────
+// Preferencias de Nicolás (Mi agenda): evitar peajes al ir a buscar al pasajero y evitar caminos sin pavimentar.
+let navPrefs = { pickupAvoidTolls: false, avoidUnpaved: true };
+async function loadNavPrefs() {
+  try {
+    const s = await api('/api/chofer/ajustes');
+    navPrefs = { pickupAvoidTolls: Boolean(s.pickupAvoidTolls), avoidUnpaved: s.avoidUnpaved !== false };
+  } catch { /* se usan las de siempre */ }
 }
-/** El viaje completo: A = buscar al pasajero, B = dejarlo. */
-function tripUrl(t) {
-  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(placeOf(t.originLat, t.originLng, t.origin))}&destination=${encodeURIComponent(placeOf(t.destLat, t.destLng, t.destination))}`;
+
+const waze = (o) => wazeUrl({ ...o, avoidUnpaved: navPrefs.avoidUnpaved });
+
+function routeChip(t) {
+  if (t.tollFree === null || t.tollFree === undefined) return 'Viaje cargado sin elegir camino';
+  return t.tollFree ? `${t.routeLabel} · Sin peaje` : `${t.routeLabel} · Peaje incluido${t.tollLabel ? ` (${t.tollLabel})` : ''}`;
+}
+
+/** Los dos tramos del viaje, cada uno con su botón de Waze. */
+function legs(t) {
+  const hasPickup = t.originLat !== null && t.originLat !== undefined;
+  const hasDest = t.destLat !== null && t.destLat !== undefined;
+  const gm = (url) => h('a', { class: 'leg-alt', href: url, target: '_blank', rel: 'noopener' }, 'Abrir en Google Maps');
+  return h('div', { class: 'legs' },
+    h('section', { class: 'leg' },
+      h('p', { class: 'leg-title' }, '1 · Buscar al pasajero', h('span', { class: 'leg-time' }, `${t.time} h`)),
+      h('p', { class: 'leg-addr' }, t.origin),
+      h('a', { class: 'btn btn-waze', href: waze({ lat: t.originLat, lng: t.originLng, label: t.origin, avoidTolls: navPrefs.pickupAvoidTolls }), target: '_blank', rel: 'noopener' },
+        icon('map'), hasPickup ? 'Ir a buscar al pasajero' : 'Revisar la dirección en Waze'),
+      hasPickup ? null : h('p', { class: 'hint' }, 'Esta dirección se cargó escrita, sin ubicación exacta: Waze te muestra la búsqueda para que elijas el lugar correcto antes de salir.'),
+      h('p', { class: 'hint' }, navPrefs.pickupAvoidTolls ? 'Tus preferencias: sin peajes para ir a buscarlo.' : 'Tus preferencias: peajes permitidos para ir a buscarlo.'),
+      gm(pickupUrl(t))),
+    h('section', { class: 'leg' },
+      h('p', { class: 'leg-title' }, '2 · Llevarlo al destino', h('span', { class: 'leg-time' }, `llega ${t.arrival} h`)),
+      h('p', { class: 'leg-addr' }, t.destination),
+      h('p', { class: 'route-agreed' }, h('strong', {}, routeChip(t)), h('span', {}, ` · Cobrado ${t.totalLabel}`)),
+      h('a', { class: 'btn btn-waze', href: waze({ lat: t.destLat, lng: t.destLng, label: t.destination, avoidTolls: t.tollFree === true }), target: '_blank', rel: 'noopener' },
+        icon('map'), hasDest ? 'Ir al destino' : 'Revisar el destino en Waze'),
+      h('p', { class: 'hint' }, t.tollFree === true
+        ? 'Waze se abre evitando peajes, como eligió el pasajero.'
+        : t.tollFree === false ? 'Waze se abre con peajes permitidos (el pasajero pagó el peaje).' : ''),
+      h('p', { class: 'hint' }, 'Waze calcula su propio recorrido y puede sugerir un desvío por tránsito: el camino acordado y cobrado es el de arriba.'),
+      (t.roadHits || []).length ? h('div', { class: 'notice warn' },
+        h('strong', {}, 'Tu observación sobre este camino:'),
+        h('ul', {}, t.roadHits.map((r) => h('li', {}, `${r.label}: ${r.kindLabel}${r.note ? ` (${r.note})` : ''}`)))) : null,
+      gm(tripUrl(t))));
 }
 
 function tripCard(t, { next = false, onChange } = {}) {
@@ -81,16 +122,12 @@ function tripCard(t, { next = false, onChange } = {}) {
     h('div', { class: 'who' }, t.passengerName, ' ', h('span', { class: 'hint' }, `· ${t.code}`)),
     h('p', {}, h('span', { class: `pill ${pcls}` }, plabel), ' ', statusPill),
     h('dl', {},
-      h('dt', {}, 'Buscar en'), h('dd', {}, t.origin),
-      h('dt', {}, 'Destino'), h('dd', {}, t.destination),
       h('dt', {}, 'Duración'), h('dd', {}, `${durationLabel(t.durationMin)}${t.distanceKm ? ` · ${kmLabel(t.distanceKm)}` : ''}`),
-      t.routeLabel ? [h('dt', {}, 'Camino'), h('dd', {}, t.routeLabel)] : null,
       h('dt', {}, 'Importe'), h('dd', {}, t.tollLabel ? `${t.totalLabel} (viaje ${t.tripLabel} + peajes ${t.tollLabel})` : t.totalLabel),
       h('dt', {}, 'Celular'), h('dd', {}, t.passengerPhoneLabel),
       t.notes ? [h('dt', {}, 'Notas'), h('dd', {}, t.notes)] : null),
+    legs(t),
     h('div', { class: 'btns' },
-      h('a', { class: 'btn', href: pickupUrl(t), target: '_blank', rel: 'noopener' }, icon('map'), 'Ir a buscarlo'),
-      h('a', { class: 'btn', href: tripUrl(t), target: '_blank', rel: 'noopener' }, icon('map'), 'Ver recorrido'),
       h('a', { class: 'btn', href: `tel:+${t.passengerPhone}` }, icon('phone'), 'Llamar'),
       h('a', { class: 'btn', href: `https://wa.me/${t.passengerPhone}`, target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'),
       onChange && t.status !== 'cancelled' ? h('button', {
@@ -113,6 +150,7 @@ function tripCard(t, { next = false, onChange } = {}) {
 }
 
 async function renderToday() {
+  await loadNavPrefs();
   frame('Hoy', h('p', {}, 'Cargando…'));
   const d = await api('/api/chofer/hoy');
   lastReview = d.reviewCount;
@@ -130,6 +168,7 @@ async function renderToday() {
 }
 
 async function renderAgenda() {
+  await loadNavPrefs();
   agendaDate = agendaDate || config.today;
   const shift = (n) => {
     const [y, m, dd] = agendaDate.split('-').map(Number);
@@ -175,13 +214,28 @@ function renderNewTrip() {
   async function calc() {
     if (!f.origin || !f.dest) { (f.origin ? dest : origin).setError('Elegí la dirección de la lista.'); return; }
     try {
+      quoteBox.replaceChildren(h('p', {}, 'Comparando caminos…'));
       const d = await api('/api/chofer/cotizar', { method: 'POST', body: { originId: f.origin.id, destinationId: f.dest.id, sessionToken: f.origin.session } });
-      quote = d.quote;
-      durationInput.value = quote.durationMin;
-      totalInput.value = quote.total;
-      f.durationMin = quote.durationMin;
-      f.total = quote.total;
-      quoteBox.replaceChildren(h('div', { class: 'notice ok' }, `${kmLabel(quote.distanceKm)} · ${durationLabel(quote.durationMin)} · ${money(quote.total)} (${money(quote.ratePerKm)}/km)`));
+      // Comparación de caminos: qué gana y qué pierde cada uno (tiempo, peaje y cuadras que marcaste).
+      const use = (q) => {
+        quote = q;
+        durationInput.value = q.durationMin;
+        totalInput.value = q.total;
+        f.durationMin = q.durationMin;
+        f.total = q.total;
+        draw();
+      };
+      const card = (q) => h('button', { type: 'button', class: `route-option${quote === q ? ' selected' : ''}`, 'aria-pressed': quote === q ? 'true' : 'false', onclick: () => use(q) },
+        h('span', { class: 'ro-title' }, `${q.routeLabel || 'Camino'} · ${durationLabel(q.durationMin)}`),
+        h('span', { class: 'ro-toll' }, `${kmLabel(q.distanceKm)} · ${q.tollPending ? 'peaje a confirmar' : q.toll ? `peaje ${money(q.toll)}` : 'sin peaje'}`),
+        h('span', { class: 'ro-price' }, `Total ${money(q.total)}`),
+        h('ul', {}, q.compare.map((c) => h('li', {}, c))));
+      const draw = () => quoteBox.replaceChildren(
+        h('h3', {}, d.options.length > 1 ? 'Elegí el camino' : 'Camino'),
+        h('div', { class: 'route-compare' }, d.options.map(card)),
+        h('p', { class: 'hint' }, d.trafficNote),
+        h('p', { class: 'hint' }, d.roadNote));
+      use(d.options[0]);
     } catch (e) {
       if (e.field === 'origin') origin.setError(e.message);
       else if (e.field === 'destination') dest.setError(e.message);
@@ -278,6 +332,78 @@ function scheduleCard(s) {
         [15, 20, 30, 60].map((n) => h('option', { value: n, selected: Number(v.slotStepMin) === n }, n === 60 ? '1 hora' : `${n} minutos`))),
       out,
       h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Guardar'))));
+}
+
+/** Preferencias de navegación para Waze. */
+function navCard(s) {
+  const v = { pickupAvoidTolls: Boolean(s.pickupAvoidTolls), avoidUnpaved: s.avoidUnpaved !== false };
+  const out = h('div', { 'aria-live': 'polite' });
+  const save = async () => {
+    try {
+      await api('/api/chofer/ajustes', { method: 'PUT', body: v });
+      navPrefs = { ...v };
+      out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Guardado. Los botones de Waze de tu agenda ya usan estas preferencias.'));
+    } catch (e) { out.replaceChildren(errorBox(e)); }
+  };
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Navegación con Waze'),
+    h('p', {}, 'En cada viaje tenés "Ir a buscar al pasajero" e "Ir al destino". Para llevar al pasajero, Waze se abre según el camino que eligió y pagó (con o sin peaje).'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.pickupAvoidTolls, onchange: (e) => { v.pickupAvoidTolls = e.target.checked; save(); } }),
+      'Evitar peajes cuando voy a buscar al pasajero'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.avoidUnpaved, onchange: (e) => { v.avoidUnpaved = e.target.checked; save(); } }),
+      'Evitar calles sin pavimentar (en los dos tramos)'),
+    h('p', { class: 'hint' }, 'La agenda calcula el tiempo para llegar a buscarlo con el camino más rápido; si evitás peajes, Waze puede tardar un poco más.'),
+    out);
+}
+
+const ROAD_KINDS = { pozos: 'Pozos', lomas: 'Muchas lomas de burro', calzada: 'Calzada deteriorada', otro: 'Otro problema' };
+
+/** "Marcar tramo en mal estado": una cuadra o tramo, con qué tiene y desde cuándo. */
+async function roadsCard() {
+  const box = h('section', { class: 'card' }, h('h2', {}, 'Calles en mal estado'), h('p', {}, 'Cargando…'));
+  let d;
+  try { d = await api('/api/chofer/tramos'); } catch (e) { box.replaceChildren(h('h2', {}, 'Calles en mal estado'), errorBox(e)); return box; }
+  const f = { kind: 'pozos', note: '' };
+  const out = h('div', { 'aria-live': 'polite' });
+  const from = addressField({ id: 'tramo-desde', label: 'Desde (calle y altura)', placeholder: 'Ej.: Belgrano 300, Ramos Mejía', hint: 'Donde empieza la cuadra o el tramo.', onPick: (p) => { f.from = p; } });
+  const to = addressField({ id: 'tramo-hasta', label: 'Hasta (misma calle)', placeholder: 'Ej.: Belgrano 400, Ramos Mejía', hint: 'Donde termina. Para una cuadra, la altura siguiente.', onPick: (p) => { f.to = p; } });
+  async function add(e) {
+    e.preventDefault();
+    if (!f.from) { from.setError('Elegí de la lista dónde empieza.'); return; }
+    if (!f.to) { to.setError('Elegí de la lista dónde termina.'); return; }
+    try {
+      const r = await api('/api/chofer/tramos', { method: 'POST', body: { fromId: f.from.id, toId: f.to.id, session: f.from.session, kind: f.kind, note: f.note } });
+      const fresh = await roadsCard();
+      box.replaceWith(fresh);
+      fresh.querySelector('[aria-live]')?.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, `Marcado: ${r.report.label} (${r.report.kindLabel}). Los caminos que pasen por ahí se van a evitar cuando haya otra opción.`));
+    } catch (err) {
+      if (err.field === 'from') from.setError(err.message);
+      else if (err.field === 'to') to.setError(err.message);
+      else out.replaceChildren(errorBox(err));
+    }
+  }
+  const active = d.reports.filter((r) => !r.resolved);
+  const done = d.reports.filter((r) => r.resolved).slice(0, 5);
+  fill(box,
+    h('h2', {}, 'Calles en mal estado'),
+    h('p', {}, 'Marcá una cuadra o un tramo que conviene evitar. Al cotizar, si un camino pasa por ahí y hay otro razonable, se ofrece el otro (con su precio y sus horarios). Los pasajeros no ven estas marcas.'),
+    h('form', { onsubmit: add, novalidate: true },
+      h('h3', {}, 'Marcar tramo en mal estado'),
+      from.el, to.el,
+      h('label', { for: 'tramo-tipo' }, '¿Qué tiene?'),
+      h('select', { id: 'tramo-tipo', onchange: (e) => { f.kind = e.target.value; } }, Object.entries(ROAD_KINDS).map(([k, v]) => h('option', { value: k }, v))),
+      h('label', { for: 'tramo-nota' }, 'Nota (opcional)'),
+      h('input', { id: 'tramo-nota', type: 'text', placeholder: 'Ej.: pozo grande frente al 350', oninput: (e) => { f.note = e.target.value; } }),
+      out,
+      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Marcar tramo'))),
+    h('h3', {}, 'Tramos marcados'),
+    active.length ? active.map((r) => h('div', { class: 'road-report' },
+      h('p', {}, h('strong', {}, r.label), ' · ', r.kindLabel),
+      r.note ? h('p', { class: 'hint' }, r.note) : null,
+      h('p', { class: 'hint' }, `Marcado el ${r.since.toLowerCase()} · `, h('a', { href: `https://www.google.com/maps/dir/?api=1&origin=${r.from.lat},${r.from.lng}&destination=${r.to.lat},${r.to.lng}`, target: '_blank', rel: 'noopener' }, 'Ver en el mapa')),
+      h('button', { type: 'button', class: 'btn-small', onclick: async (e) => { e.currentTarget.disabled = true; await api(`/api/chofer/tramos/${r.id}/quitar`, { method: 'POST' }).catch(() => {}); box.replaceWith(await roadsCard()); } }, 'Quitar la marca (ya lo arreglaron)'))) : h('p', {}, 'No hay tramos marcados.'),
+    done.length ? h('details', {}, h('summary', {}, 'Marcas quitadas'), done.map((r) => h('p', { class: 'road-report resolved' }, `${r.label} · ${r.kindLabel} · marcado el ${r.since.toLowerCase()}, quitado el ${r.resolvedLabel.toLowerCase()}`))) : null);
+  return box;
 }
 
 const DIRS = { ambos: 'Ambos sentidos', hacia_capital: 'Hacia Capital', hacia_provincia: 'Hacia Provincia' };
@@ -403,9 +529,11 @@ async function renderHours() {
     } catch (err) { blkOut.replaceChildren(errorBox(err)); }
   }
 
-  const tolls = await tollsCard();
+  const [tolls, roads] = await Promise.all([tollsCard(), roadsCard()]);
   frame('Mi agenda',
     scheduleCard(settings),
+    navCard(settings),
+    roads,
     tolls,
     h('section', { class: 'card' },
       h('h2', {}, 'Días y horarios habituales (tu jornada)'),

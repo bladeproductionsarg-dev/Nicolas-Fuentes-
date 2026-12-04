@@ -210,6 +210,7 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
           distanceMeters: Math.round(r.distance),
           durationSeconds: Math.round(r.duration),
           path: coords.filter((_, i) => i % step === 0 || i === coords.length - 1).map(([lat, lng]) => [+lat.toFixed(5), +lng.toFixed(5)]),
+          geometry: coords, // recorrido completo, para comprobar si pasa por tramos marcados
           booths,
           tollsUnknown,
           motorway: motorway || booths.length > 0,

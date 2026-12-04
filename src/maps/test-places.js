@@ -38,7 +38,8 @@ const TEST_TOLL = { key: 'prueba-peaje-ao', lat: -34.6307, lng: -58.6525, name: 
 export const TEST_ROUTES = {
   'ramos|centro': [
     { min: 27, km: 13.9, via: [TEST_TOLL], motorway: true, motorwayName: 'Acceso Oeste' },
-    { min: 37, km: 11.9, via: [{ lat: -34.652, lng: -58.61 }], motorway: false, mainRoad: 'Avenida Rivadavia' },
+    { min: 37, km: 11.9, via: [{ lat: -34.652, lng: -58.61 }, { lat: -34.65, lng: -58.59 }], motorway: false, mainRoad: 'calles internas de Haedo' },
+    { min: 40, km: 12.6, via: [{ lat: -34.658, lng: -58.62 }, { lat: -34.655, lng: -58.59 }], motorway: false, mainRoad: 'Avenida Rivadavia' },
   ],
 };
 export const TEST_DEFAULT_MIN = 15;
@@ -88,21 +89,24 @@ export function withTestPlaces(inner) {
     async routes(origin, dest) {
       const a = testPlaceAt(origin);
       const b = testPlaceAt(dest);
-      const defs = a && b && (TEST_ROUTES[`${a.key}|${b.key}`] || TEST_ROUTES[`${b.key}|${a.key}`]);
+      const forward = a && b && TEST_ROUTES[`${a.key}|${b.key}`];
+      const defs = forward || (a && b && TEST_ROUTES[`${b.key}|${a.key}`]);
       if (defs) {
         return defs.map((r) => {
-          const path = [[a.lat, a.lng], ...r.via.map((v) => [v.lat, v.lng]), [b.lat, b.lng]];
+          const via = forward ? r.via : [...r.via].reverse();
+          const path = [[a.lat, a.lng], ...via.map((v) => [v.lat, v.lng]), [b.lat, b.lng]];
           const booths = r.via.filter((v) => v.key).map((v) => ({
             ...v,
             // Hacia el este (Capital) o hacia el oeste (Provincia).
             direction: b.lng > a.lng ? 'hacia_capital' : 'hacia_provincia',
           }));
-          return { ok: true, distanceMeters: r.km * 1000, durationSeconds: r.min * 60, path, booths, tollsUnknown: false, motorway: r.motorway, motorwayName: r.motorwayName || null, mainRoad: r.mainRoad || r.motorwayName, test: true };
+          return { ok: true, distanceMeters: r.km * 1000, durationSeconds: r.min * 60, path, geometry: path, booths, tollsUnknown: false, motorway: r.motorway, motorwayName: r.motorwayName || null, mainRoad: r.mainRoad || r.motorwayName, test: true };
         });
       }
-      if (a && b) return [{ ...(await this.route(origin, dest)), booths: [] }];
+      const single = (r) => [{ ...r, geometry: r.path, booths: [] }];
+      if (a && b) return single(await this.route(origin, dest));
       if (inner.routes) return inner.routes(origin, dest);
-      return [{ ...(await inner.route(origin, dest)), booths: [] }];
+      return single(await inner.route(origin, dest));
     },
     async route(origin, dest) {
       const a = testPlaceAt(origin);

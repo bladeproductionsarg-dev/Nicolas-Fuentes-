@@ -140,6 +140,32 @@ calles internas sin peaje), el pasajero ve las dos opciones con su duración y s
 - Lugares de prueba: **Prueba · Ramos Mejía (estación)** → **Prueba · Ituzaingó Centro**: por autopista 27 min con
   «Prueba · Peaje Acceso Oeste» ($1.200), por calles internas 37 min sin peaje.
 
+## Navegación con Waze y calles en mal estado
+
+**Waze por tramo.** Cada viaje de la agenda tiene dos tramos: *1 · Buscar al pasajero* con «Ir a buscar al pasajero»
+y *2 · Llevarlo al destino* con «Ir al destino». Los botones usan los enlaces HTTPS oficiales
+(`https://waze.com/ul?ll=lat,lng&navigate=yes`, ver https://developers.google.com/waze/deeplinks), que abren la
+app o, si no está instalada, Waze en el navegador. Google Maps queda como alternativa debajo de cada botón.
+
+- Tramo con pasajero: `avoid_tolls=true` si eligió el camino sin peaje; `false` si pagó la autopista. Junto al botón
+  se ve el camino acordado y el importe cobrado («Por calles internas · Sin peaje · Cobrado $…»), aunque Waze
+  sugiera otro recorrido por tránsito.
+- Tramo para ir a buscarlo: preferencias de Nicolás en *Mi agenda → Navegación con Waze* (evitar peajes).
+- Calles sin pavimentar: `avoid_trails=avoid_all` si Nicolás lo activa; `allow` si no.
+- Si un viaje se cargó con la dirección escrita (sin ubicación exacta), el botón abre la búsqueda de Waze
+  (`q=calle altura, localidad`) sin arrancar la navegación, para revisar el lugar antes de salir.
+
+**Calles en mal estado** (*Mi agenda → Marcar tramo en mal estado*): desde una altura hasta otra de la misma calle,
+qué tiene (pozos, muchas lomas de burro, calzada deteriorada) y una nota; se guarda la fecha y se puede quitar la
+marca cuando lo reparen. Un camino *pasa por* el tramo si lo recorre en la dirección de la calle (cruzarlo en una
+esquina no cuenta), según la geometría del recorrido que da el mapa.
+
+- Al cotizar, si un camino pasa por un tramo marcado y hay otro viable del mismo tipo (con o sin peaje; hasta 50 %
+  o 15 minutos más), al pasajero se le ofrece el otro, con sus km, duración, peajes, total y horarios.
+- En *Cargar viaje* el chofer compara todos los caminos: duración, km, peaje, total y qué cuadras marcadas atraviesa.
+- Limitaciones: el mapa gratuito (OSRM) no informa tránsito en vivo (los tiempos llevan el colchón por
+  contratiempos; el tránsito real se ve en Waze), y la falta de marcas no significa que una calle esté en buen estado.
+
 ## Pruebas
 
 ```bash

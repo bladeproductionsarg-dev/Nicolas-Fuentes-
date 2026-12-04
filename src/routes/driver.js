@@ -3,9 +3,10 @@ import express from 'express';
 import { tx } from '../db.js';
 import { getSettings, getWeeklyHours, updateSettings } from '../settings.js';
 import {
-  AppError, agendaForDate, createDriverTrip, cancelBooking, createQuote, quoteView, driverBookingView, formatPhone, normalizeArPhone,
+  AppError, agendaForDate, createDriverTrip, cancelBooking, createQuote, createRouteOptions, quoteView, formatArs, driverBookingView, formatPhone, normalizeArPhone,
 } from '../bookings.js';
 import { retryNotification } from '../messaging/index.js';
+import { KIND_LABELS } from '../roads.js';
 import { expireHolds } from '../availability.js';
 import {
   now, localParts, localToDate, addDays, addMinutes, isValidDate, isValidTime, formatTime, formatLongDate, timeToMinutes,
@@ -14,7 +15,7 @@ import {
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 export function driverRoutes(deps, auth) {
-  const { db, cfg, messenger } = deps;
+  const { db, cfg, messenger, maps } = deps;
   const r = express.Router();
 
   r.post('/api/chofer/login', wrap(async (req, res) => {
@@ -105,9 +106,68 @@ export function driverRoutes(deps, auth) {
     });
   }));
 
+  // Comparación de caminos para el chofer: todos los caminos que da el mapa, con duración, km, peajes, total
+  // y los tramos que él marcó en mal estado que atraviesa cada uno.
   r.post('/api/chofer/cotizar', wrap(async (req, res) => {
-    const quote = await createQuote(deps, req.body || {});
-    res.json({ quote: quoteView(quote, await getSettings(db)) });
+    const options = await createRouteOptions(deps, req.body || {}, { all: true });
+    const settings = await getSettings(db);
+    const fastest = Math.min(...options.map((q) => q.duration_min));
+    const views = options.map((q) => {
+      const v = quoteView(q, settings);
+      const hits = q.road_hits || [];
+      const extra = q.duration_min - fastest;
+      v.roadHits = hits;
+      v.compare = [
+        extra ? `${extra} min más que el más rápido` : 'El más rápido',
+        v.tollPending ? 'Peaje a confirmar' : v.toll ? `Peaje ${formatArs(v.toll)}` : 'Sin peaje',
+        ...(hits.length
+          ? hits.map((h) => `Pasa por ${h.label} (${h.kindLabel})`)
+          : options.some((o) => (o.road_hits || []).length) ? ['Evita las cuadras que marcaste'] : []),
+      ];
+      return v;
+    });
+    res.json({
+      quote: views[0],
+      options: views,
+      trafficNote: maps.name === 'google'
+        ? 'Los tiempos son los que estima Google para ese camino.'
+        : 'Los tiempos no incluyen el tránsito del momento (el mapa gratuito no lo informa); se les suma el colchón por contratiempos. El tránsito en vivo lo ves en Waze.',
+      roadNote: 'Solo se comparan las cuadras que marcaste. Que un camino no pase por ninguna no significa que esté en buen estado.',
+    });
+  }));
+
+  // Tramos en mal estado que marca Nicolás.
+  r.get('/api/chofer/tramos', wrap(async (req, res) => {
+    const { rows } = await db.query('SELECT * FROM road_reports ORDER BY resolved_at NULLS FIRST, created_at DESC LIMIT 100');
+    res.json({ reports: rows.map(roadReportView) });
+  }));
+  r.post('/api/chofer/tramos', wrap(async (req, res) => {
+    const { fromId, toId, kind, note, session } = req.body || {};
+    if (!['pozos', 'lomas', 'calzada', 'otro'].includes(kind)) throw new AppError(400, 'kind', 'Elegí qué problema tiene.', { field: 'kind' });
+    const [a, b] = await Promise.all([maps.resolve(String(fromId || ''), session), maps.resolve(String(toId || ''), session)]);
+    if (!a.ok) throw new AppError(422, 'from', 'Elegí de la lista dónde empieza el tramo (calle y altura).', { field: 'from' });
+    if (!b.ok) throw new AppError(422, 'to', 'Elegí de la lista dónde termina el tramo (calle y altura).', { field: 'to' });
+    const street = (l) => String(l).split(',')[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^(av\.?|avenida|calle|pje\.?|pasaje)\s+/, '').replace(/\s*\d+\s*$/, '').trim();
+    if (!String(fromId).startsWith('prueba-') && street(a.place.label) !== street(b.place.label)) {
+      throw new AppError(422, 'to', 'El inicio y el final tienen que ser de la misma calle (por ejemplo, Belgrano 300 y Belgrano 400).', { field: 'to' });
+    }
+    const meters = Math.hypot((a.place.lat - b.place.lat) * 110540, (a.place.lng - b.place.lng) * 111320 * Math.cos((a.place.lat * Math.PI) / 180));
+    if (meters < 20) throw new AppError(422, 'to', 'El tramo es demasiado corto: elegí la altura donde termina (por ejemplo, 300 y 400).', { field: 'to' });
+    if (meters > 2000) throw new AppError(422, 'to', 'El tramo es muy largo (más de 2 km). Marcá cuadras o tramos más cortos.', { field: 'to' });
+    const first = (l) => String(l).split(',')[0].trim();
+    const place = String(a.place.label).split(',').slice(1, 2).join('').trim();
+    const label = `${first(a.place.label)} a ${first(b.place.label)}${place ? `, ${place}` : ''}`;
+    const { rows: [row] } = await db.query(
+      `INSERT INTO road_reports (label, kind, note, from_label, from_lat, from_lng, to_label, to_lat, to_lng)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [label, kind, String(note || '').slice(0, 300) || null, a.place.label, a.place.lat, a.place.lng, b.place.label, b.place.lat, b.place.lng],
+    );
+    res.status(201).json({ report: roadReportView(row) });
+  }));
+  r.post('/api/chofer/tramos/:id/quitar', wrap(async (req, res) => {
+    const { rows: [row] } = await db.query('UPDATE road_reports SET resolved_at = now() WHERE id = $1 AND resolved_at IS NULL RETURNING *', [Number(req.params.id) || 0]);
+    if (!row) throw new AppError(404, 'not_found', 'No se encontró esa marca.');
+    res.json({ report: roadReportView(row) });
   }));
 
   r.post('/api/chofer/viajes', wrap(async (req, res) => {
@@ -198,6 +258,8 @@ export function driverRoutes(deps, auth) {
         patch.driver_phone = p;
       }
     }
+    if ('pickupAvoidTolls' in b) patch.pickup_avoid_tolls = b.pickupAvoidTolls === true;
+    if ('avoidUnpaved' in b) patch.avoid_unpaved = b.avoidUnpaved === true;
     for (const [k, col] of [['ratePerKm', 'rate_per_km'], ['marginMin', 'margin_min'], ['bufferPct', 'buffer_pct'], ['bufferMin', 'buffer_min'], ['slotStepMin', 'slot_step_min'], ['minNoticeMin', 'min_notice_min'], ['holdMin', 'hold_min'], ['horizonDays', 'horizon_days']]) {
       if (k in b) patch[col] = Number(b[k]);
     }
@@ -355,6 +417,16 @@ async function reviewCount(db) {
   return Number(rows[0].n);
 }
 
+function roadReportView(r) {
+  return {
+    id: r.id, label: r.label, kind: r.kind, kindLabel: KIND_LABELS[r.kind], note: r.note,
+    from: { label: r.from_label, lat: r.from_lat, lng: r.from_lng },
+    to: { label: r.to_label, lat: r.to_lat, lng: r.to_lng },
+    since: formatLongDate(r.created_at), sinceAt: r.created_at,
+    resolved: Boolean(r.resolved_at), resolvedLabel: r.resolved_at ? formatLongDate(r.resolved_at) : null,
+  };
+}
+
 function blockView(b) {
   const s = localParts(b.start);
   const e = localParts(new Date(b.end.getTime() - 1));
@@ -382,6 +454,8 @@ function settingsView(s, cfg) {
     ratePerKm: Number(s.rate_per_km),
     marginMin: s.margin_min,
     bufferPct: s.buffer_pct,
+    pickupAvoidTolls: s.pickup_avoid_tolls,
+    avoidUnpaved: s.avoid_unpaved,
     bufferMin: s.buffer_min,
     base: s.base_label ? { label: s.base_label, lat: s.base_lat, lng: s.base_lng } : null,
     examples: cfg.appEnv !== 'production',
