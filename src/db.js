@@ -12,8 +12,11 @@ export function createPool(databaseUrl) {
   const ssl = /sslmode=require|neon\.tech/.test(databaseUrl) || process.env.DATABASE_SSL === 'true'
     ? { rejectUnauthorized: false }
     : undefined;
-  // Neon agrega channel_binding=require a su dirección; el cliente lo negocia solo, así que se quita.
-  const connectionString = databaseUrl.replace(/([?&])channel_binding=[^&]*&?/, '$1').replace(/[?&]$/, '');
+  // Neon agrega sslmode y channel_binding a su dirección: el cifrado se configura acá (ssl) y el cliente
+  // negocia el resto solo, así que se quitan para evitar avisos y opciones que el cliente no reconoce.
+  let connectionString = databaseUrl.replace(/([?&])channel_binding=[^&]*&?/, '$1');
+  if (ssl) connectionString = connectionString.replace(/([?&])sslmode=[^&]*&?/, '$1');
+  connectionString = connectionString.replace(/[?&]$/, '');
   const pool = new pg.Pool({ connectionString, ssl, max: 10 });
   // Un error en una conexión inactiva (p. ej. reinicio de la base) no debe tirar abajo el servidor.
   pool.on('error', (err) => console.warn('PostgreSQL:', err.message));

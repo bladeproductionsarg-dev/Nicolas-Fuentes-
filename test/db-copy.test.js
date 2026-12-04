@@ -68,7 +68,7 @@ test('nunca pisa una base nueva que ya tiene reservas', async () => {
 
 test('la dirección de Neon con channel_binding funciona', () => {
   const pool = createPool('postgresql://u:p@ep-x.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require');
-  assert.equal(pool.options.connectionString, 'postgresql://u:p@ep-x.us-east-1.aws.neon.tech/neondb?sslmode=require');
+  assert.equal(pool.options.connectionString, 'postgresql://u:p@ep-x.us-east-1.aws.neon.tech/neondb');
   assert.ok(pool.options.ssl);
   pool.end();
 });
