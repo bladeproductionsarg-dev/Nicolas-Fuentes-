@@ -1,6 +1,7 @@
 // Página del pasajero: día → recorrido → horarios para ese recorrido → revisar y pagar → estado de la reserva.
 // Los horarios que se ofrecen ya están calculados para el recorrido: el chofer llega a buscarlo a tiempo
 // y después llega a su viaje siguiente.
+import { setupTutorial } from './tutorial.js';
 import { api, h, $, fill, animate, icon, checkIcon, routeMap, money, kmLabel, durationLabel, longDate, monthName, addressField, demoBanner } from './ui.js';
 
 const KEY = 'reserva-v2';
@@ -720,8 +721,11 @@ async function start() {
     h('p', {}, config.businessName, config.businessPhone ? ' · ' : '', config.businessPhone ? h('a', { href: `tel:${config.businessPhone.replace(/[^\d+]/g, '')}` }, config.businessPhone) : ''),
     h('p', {}, h('a', { href: '/chofer' }, 'Acceso del chofer')));
 
-  if (location.pathname.startsWith('/reserva/')) return renderStatus();
+  const onStatus = location.pathname.startsWith('/reserva/');
   const paso = new URLSearchParams(location.search).get('paso');
+  // Guía para pasajeros nuevos: sola la primera vez que se entra a la página de inicio.
+  setupTutorial(config, { autoOpen: !onStatus && !paso && !state.date });
+  if (onStatus) return renderStatus();
   state.step = paso || state.step || 'dia';
   history.replaceState({ step: state.step }, '', state.step === 'dia' ? '/' : `/?paso=${state.step}`);
   render();
