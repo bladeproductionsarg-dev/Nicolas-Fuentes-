@@ -266,7 +266,7 @@ async function renderSlots() {
   const options = data.options;
   const payable = (o) => !o.quote.tollPending;
   // Se conserva el camino elegido antes (por su nombre); si no, el más rápido que se pueda pagar.
-  let current = options.find((o) => o.quote.routeLabel === state.routeLabel && payable(o)) || (options.length === 1 ? options[0] : null);
+  let current = options.find((o) => o.quote.routeLabel === state.routeLabel && payable(o)) || (options.length === 1 && payable(options[0]) ? options[0] : null);
   if (!current && options.filter(payable).length === 1 && options.some((o) => !payable(o))) current = options.find(payable);
 
   function optionCard(o) {
@@ -315,6 +315,19 @@ async function renderSlots() {
 
   /** Horarios del camino elegido. Si la hora que había elegido ya no entra, se ofrece la más cercana. */
   function drawSlots(prevTime) {
+    if (!options.some(payable)) {
+      // Ningún camino se puede pagar todavía (peaje sin importe cargado): se explica qué hacer.
+      const phone = config.businessPhone;
+      body.replaceChildren(h('div', { class: 'notice warn', role: 'alert' },
+        h('strong', {}, 'Todavía no podemos cobrar este recorrido por internet.'),
+        h('p', {}, 'El camino pasa por un peaje cuyo importe el chofer todavía no cargó, y no encontramos otro camino sin peaje.'),
+        phone
+          ? h('p', {}, 'Para reservar, comunicate con el chofer: ', h('a', { href: `tel:${phone.replace(/[^\d+]/g, '')}` }, phone), '.')
+          : h('p', {}, 'Probá de nuevo más tarde o elegí otra dirección.'),
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn-block', onclick: () => go('recorrido') }, 'Cambiar direcciones'))));
+      next.replaceChildren();
+      return;
+    }
     if (!current) {
       body.replaceChildren(h('p', { class: 'hint center' }, 'Elegí un camino para ver los horarios.'));
       next.replaceChildren();
@@ -422,7 +435,16 @@ function renderReview() {
   const tollRow = row('Peajes', q.tolls.length ? q.tolls.map((t) => `${t.name}: ${t.amountLabel}`).join(' · ') : 'Sin peajes');
   const totalRow = row('Total a pagar', money(total), 'total');
   api(`/api/quotes/${q.id}/price?time=${encodeURIComponent(state.time)}`).then((p) => {
-    if (p.pending) { payBtn.disabled = true; payBtn.textContent = 'Peaje a confirmar'; return; }
+    if (p.pending) {
+      // El importe del peaje de este camino ya no está definido: se ofrece volver a elegir otro camino.
+      payBtn.disabled = true;
+      payBtn.textContent = 'Peaje a confirmar';
+      errors.replaceChildren(h('div', { class: 'notice warn', role: 'alert' },
+        h('strong', {}, 'Este camino tiene un peaje sin importe confirmado.'),
+        h('p', {}, 'Todavía no se puede pagar por internet. Elegí el camino sin peaje o comunicate con el chofer.'),
+        h('button', { type: 'button', class: 'btn-primary', onclick: () => go('horarios') }, 'Elegir otro camino')));
+      return;
+    }
     total = p.total;
     tollRow.querySelector('dd').textContent = p.tolls.length ? p.tolls.map((t) => `${t.name}: ${money(t.amount)}`).join(' · ') : 'Sin peajes';
     totalRow.querySelector('dd').textContent = money(total);

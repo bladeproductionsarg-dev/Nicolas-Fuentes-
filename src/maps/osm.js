@@ -177,19 +177,7 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
      * tollsUnknown, motorway, mainRoad }].
      */
     async routes(origin, dest) {
-      if (Math.abs(origin.lat - dest.lat) < 1e-4 && Math.abs(origin.lng - dest.lng) < 1e-4) return [{ ok: false, code: 'same_place' }];
-      const rkey = `${origin.lat.toFixed(5)},${origin.lng.toFixed(5)};${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
-      const cached = routesCache.get(rkey);
-      if (cached) return cached;
-      let data;
-      try {
-        data = await getJson(`${OSRM}/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?alternatives=2&steps=true&overview=full&geometries=geojson&annotations=nodes`);
-      } catch {
-        return [{ ok: false, code: 'no_route' }];
-      }
-      if (data.code !== 'Ok' || !data.routes?.length) return [{ ok: false, code: 'no_route' }];
-      const out = [];
-      for (const r of data.routes.slice(0, 3)) {
+      async function buildRoute(r) {
         const coords = (r.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng]);
         const nodes = r.legs.flatMap((l) => l.annotation?.nodes || []);
         const steps = r.legs.flatMap((l) => l.steps || []);
@@ -202,10 +190,10 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
           tollsUnknown = motorway; // no se pudo consultar OpenStreetMap: si va por autopista, el peaje queda a confirmar
         }
         booths = booths.map((b) => ({ ...b, direction: crossingDirection(coords, b), street: nearestStreet(steps, b) }));
-        const named = steps.filter((st) => st.name).sort((a, b) => b.distance - a.distance);
-        const motorwayName = steps.filter((st) => MOTORWAY.test(st.name || '')).sort((a, b) => b.distance - a.distance)[0]?.name || null;
+        const named = steps.filter((st) => st.name).sort((x, y) => y.distance - x.distance);
+        const motorwayName = steps.filter((st) => MOTORWAY.test(st.name || '')).sort((x, y) => y.distance - x.distance)[0]?.name || null;
         const step = Math.max(1, Math.ceil(coords.length / 300));
-        out.push({
+        return {
           ok: true,
           distanceMeters: Math.round(r.distance),
           durationSeconds: Math.round(r.duration),
@@ -216,7 +204,46 @@ export function createOsmMaps({ secret, provinces = ['02', '06'], center = { lat
           motorway: motorway || booths.length > 0,
           motorwayName,
           mainRoad: named[0]?.name || null,
-        });
+        };
+      }
+      /** Camino sin peaje pasando por un punto a un costado de la línea recta (se prueban varios). */
+      async function tollFreeDetour(o, d) {
+        const k = Math.cos((o.lat * Math.PI) / 180);
+        const dx = (d.lng - o.lng) * k;
+        const dy = d.lat - o.lat;
+        const len = Math.hypot(dx, dy) || 1;
+        const mid = { lat: (o.lat + d.lat) / 2, lng: (o.lng + d.lng) / 2 };
+        const tries = [0.012, -0.012, 0.025, -0.025].map((off) => ({ lat: mid.lat + (dx / len) * off, lng: mid.lng - ((dy / len) * off) / k }));
+        const found = await Promise.all(tries.map(async (w) => {
+          try {
+            const data = await getJson(`${OSRM}/${o.lng},${o.lat};${w.lng},${w.lat};${d.lng},${d.lat}?steps=true&overview=full&geometries=geojson&annotations=nodes&continue_straight=true`);
+            if (data.code !== 'Ok' || !data.routes?.length) return null;
+            const r = await buildRoute(data.routes[0]);
+            return r.booths.length || r.tollsUnknown ? null : r;
+          } catch {
+            return null;
+          }
+        }));
+        return found.filter(Boolean).sort((x, y) => x.durationSeconds - y.durationSeconds)[0] || null;
+      }
+      if (Math.abs(origin.lat - dest.lat) < 1e-4 && Math.abs(origin.lng - dest.lng) < 1e-4) return [{ ok: false, code: 'same_place' }];
+      const rkey = `${origin.lat.toFixed(5)},${origin.lng.toFixed(5)};${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
+      const cached = routesCache.get(rkey);
+      if (cached) return cached;
+      let data;
+      try {
+        data = await getJson(`${OSRM}/${origin.lng},${origin.lat};${dest.lng},${dest.lat}?alternatives=2&steps=true&overview=full&geometries=geojson&annotations=nodes`);
+      } catch {
+        return [{ ok: false, code: 'no_route' }];
+      }
+      if (data.code !== 'Ok' || !data.routes?.length) return [{ ok: false, code: 'no_route' }];
+      const out = [];
+      for (const r of data.routes.slice(0, 3)) out.push(await buildRoute(r));
+      // Si todos los caminos pasan por un peaje, se busca uno sin peaje forzando el paso por otra zona
+      // (el servidor público de OSRM no permite pedir "sin peajes").
+      if (out.every((r) => r.booths.length || r.tollsUnknown)) {
+        const free = await tollFreeDetour(origin, dest);
+        if (free) out.push(free);
       }
       routesCache.set(rkey, out);
       return out;
