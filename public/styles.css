@@ -59,7 +59,7 @@ strong { font-weight: 600; }
 
 .topbar { background: var(--paper); color: var(--ink); border-bottom: 1px solid var(--line); }
 .topbar .wrap { display: flex; align-items: center; gap: .75rem; min-height: 4rem; }
-.topbar .logo { width: 2.25rem; height: 2.25rem; flex: none; }
+.topbar .logo { width: 2.75rem; height: 2.75rem; flex: none; border-radius: 10px; background: #000; }
 .topbar .name { font-weight: 600; font-size: 1.0625rem; letter-spacing: -.01em; }
 .topbar .tag { font-size: .875rem; color: var(--ink-3); }
 
