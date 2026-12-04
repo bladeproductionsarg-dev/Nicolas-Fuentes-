@@ -1,5 +1,5 @@
 // Panel privado del chofer.
-import { wazeUrl, googleUrl } from '../nav.js';
+import { wazeUrl, googleUrl, openWaze } from '../nav.js';
 import { api, h, $, fill, animate, icon, money, kmLabel, durationLabel, longDate, addressField, demoBanner } from '../ui.js';
 
 const main = $('#contenido');
@@ -75,6 +75,11 @@ async function loadNavPrefs() {
 }
 
 const waze = (o) => wazeUrl({ ...o, avoidUnpaved: navPrefs.avoidUnpaved });
+/** Botón de Waze: enlace https y, en iPhone, apertura directa de la app. */
+const wazeBtn = (o, label) => h('a', {
+  class: 'btn btn-waze', href: waze(o), target: '_blank', rel: 'noopener',
+  onclick: (e) => openWaze(e, { ...o, avoidUnpaved: navPrefs.avoidUnpaved }),
+}, icon('map'), label);
 
 function routeChip(t) {
   if (t.tollFree === null || t.tollFree === undefined) return 'Viaje cargado sin elegir camino';
@@ -90,8 +95,8 @@ function legs(t) {
     h('section', { class: 'leg' },
       h('p', { class: 'leg-title' }, '1 · Buscar al pasajero', h('span', { class: 'leg-time' }, `${t.time} h`)),
       h('p', { class: 'leg-addr' }, t.origin),
-      h('a', { class: 'btn btn-waze', href: waze({ lat: t.originLat, lng: t.originLng, label: t.origin, avoidTolls: navPrefs.pickupAvoidTolls }), target: '_blank', rel: 'noopener' },
-        icon('map'), hasPickup ? 'Ir a buscar al pasajero' : 'Revisar la dirección en Waze'),
+      wazeBtn({ lat: t.originLat, lng: t.originLng, label: t.origin, avoidTolls: navPrefs.pickupAvoidTolls },
+        hasPickup ? 'Ir a buscar al pasajero' : 'Revisar la dirección en Waze'),
       hasPickup ? null : h('p', { class: 'hint' }, 'Esta dirección se cargó escrita, sin ubicación exacta: Waze te muestra la búsqueda para que elijas el lugar correcto antes de salir.'),
       h('p', { class: 'hint' }, navPrefs.pickupAvoidTolls ? 'Tus preferencias: sin peajes para ir a buscarlo.' : 'Tus preferencias: peajes permitidos para ir a buscarlo.'),
       gm(pickupUrl(t))),
@@ -99,8 +104,8 @@ function legs(t) {
       h('p', { class: 'leg-title' }, '2 · Llevarlo al destino', h('span', { class: 'leg-time' }, `llega ${t.arrival} h`)),
       h('p', { class: 'leg-addr' }, t.destination),
       h('p', { class: 'route-agreed' }, h('strong', {}, routeChip(t)), h('span', {}, ` · Cobrado ${t.totalLabel}`)),
-      h('a', { class: 'btn btn-waze', href: waze({ lat: t.destLat, lng: t.destLng, label: t.destination, avoidTolls: t.tollFree === true }), target: '_blank', rel: 'noopener' },
-        icon('map'), hasDest ? 'Ir al destino' : 'Revisar el destino en Waze'),
+      wazeBtn({ lat: t.destLat, lng: t.destLng, label: t.destination, avoidTolls: t.tollFree === true },
+        hasDest ? 'Ir al destino' : 'Revisar el destino en Waze'),
       h('p', { class: 'hint' }, t.tollFree === true
         ? 'Waze se abre evitando peajes, como eligió el pasajero.'
         : t.tollFree === false ? 'Waze se abre con peajes permitidos (el pasajero pagó el peaje).' : ''),

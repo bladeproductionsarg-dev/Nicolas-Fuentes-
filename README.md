@@ -144,8 +144,10 @@ calles internas sin peaje), el pasajero ve las dos opciones con su duración y s
 
 **Waze por tramo.** Cada viaje de la agenda tiene dos tramos: *1 · Buscar al pasajero* con «Ir a buscar al pasajero»
 y *2 · Llevarlo al destino* con «Ir al destino». Los botones usan los enlaces HTTPS oficiales
-(`https://waze.com/ul?ll=lat,lng&navigate=yes`, ver https://developers.google.com/waze/deeplinks), que abren la
-app o, si no está instalada, Waze en el navegador. Google Maps queda como alternativa debajo de cada botón.
+(`https://www.waze.com/ul?ll=lat,lng&navigate=yes`, ver https://developers.google.com/waze/deeplinks), que abren la
+app o, si no está instalada, Waze en el navegador. En iPhone (donde esos enlaces a veces abren la web de Waze, por
+ejemplo desde el panel agregado a la pantalla de inicio) el botón abre la app directo con `waze://` y, si en 1,5 s no
+se abrió, pasa a la web de Waze. Google Maps queda como alternativa debajo de cada botón.
 
 - Tramo con pasajero: `avoid_tolls=true` si eligió el camino sin peaje; `false` si pagó la autopista. Junto al botón
   se ve el camino acordado y el importe cobrado («Por calles internas · Sin peaje · Cobrado $…»), aunque Waze

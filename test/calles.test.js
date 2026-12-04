@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startEnv, checkoutIdOf } from './helpers.js';
-import { wazeUrl, googleUrl } from '../public/nav.js';
+import { wazeUrl, wazeAppUrl, googleUrl, openWaze, isIOS } from '../public/nav.js';
 import { overlapMeters, roadHits } from '../src/roads.js';
 import { TEST_PLACES, TEST_ROUTES } from '../src/maps/test-places.js';
 
@@ -25,7 +25,7 @@ const routes = (date) => env.call('POST', '/api/routes', { originId: 'prueba-cen
 
 test('enlaces de Waze: coordenadas con navegación, preferencia de peajes y de calles sin pavimentar', () => {
   const u = new URL(wazeUrl({ lat: -34.6585, lng: -58.6625, label: 'x', avoidTolls: true, avoidUnpaved: true }));
-  assert.equal(u.origin + u.pathname, 'https://waze.com/ul');
+  assert.equal(u.origin + u.pathname, 'https://www.waze.com/ul');
   assert.equal(u.searchParams.get('ll'), '-34.6585,-58.6625');
   assert.equal(u.searchParams.get('navigate'), 'yes');
   assert.equal(u.searchParams.get('avoid_tolls'), 'true');
@@ -131,4 +131,37 @@ test('la agenda guarda el camino pagado: sin peaje → Waze evitando peajes; con
   const s = await env.call('PUT', '/api/chofer/ajustes', { pickupAvoidTolls: true, avoidUnpaved: false }, { cookie });
   assert.equal(s.data.pickupAvoidTolls, true);
   assert.equal(s.data.avoidUnpaved, false);
+});
+
+test('iPhone: se abre la app con waze:// y, si no está instalada, la web de Waze', async () => {
+  const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+  assert.equal(isIOS(ua, 5), true);
+  assert.equal(isIOS('Mozilla/5.0 (Linux; Android 14)', 5), false);
+  const o = { lat: -34.642, lng: -58.565, avoidTolls: true };
+  assert.equal(wazeAppUrl(o).split('?')[0], 'waze://');
+  assert.equal(new URLSearchParams(wazeAppUrl(o).split('?')[1]).get('ll'), '-34.642,-58.565');
+
+  const run = (appOpens) => {
+    const visited = [];
+    let timer;
+    const doc = { hidden: false, addEventListener() {}, removeEventListener() {} };
+    const win = {
+      location: { set href(v) { visited.push(v); if (appOpens && v.startsWith('waze://')) doc.hidden = true; } },
+      addEventListener() {},
+      setTimeout: (fn) => { timer = fn; },
+    };
+    let prevented = false;
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua, maxTouchPoints: 5 }, configurable: true });
+    try { openWaze({ preventDefault: () => { prevented = true; } }, o, { win, doc }); } finally {
+      if (saved) Object.defineProperty(globalThis, 'navigator', saved); else delete globalThis.navigator;
+    }
+    timer();
+    return { visited, prevented };
+  };
+  const installed = run(true);
+  assert.equal(installed.prevented, true);
+  assert.deepEqual(installed.visited.map((v) => v.split('?')[0]), ['waze://']);
+  const missing = run(false);
+  assert.deepEqual(missing.visited.map((v) => v.split('?')[0]), ['waze://', 'https://www.waze.com/ul']);
 });
