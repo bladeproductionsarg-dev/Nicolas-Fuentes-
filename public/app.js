@@ -513,7 +513,7 @@ function renderReview() {
       h('h3', {}, 'Tus datos de contacto'),
       h('label', { for: 'nombre' }, 'Nombre y apellido'), name, nameErr,
       h('label', { for: 'cel' }, 'Celular'),
-      h('p', { class: 'hint', id: 'cel-hint' }, `Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789.${config.demo?.messaging ? ' El chofer lo usa para comunicarse con vos.' : ' Te avisamos por WhatsApp.'}`),
+      h('p', { class: 'hint', id: 'cel-hint' }, `Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789.${!config.whatsapp ? ' El chofer lo usa para comunicarse con vos.' : ' Te avisamos por WhatsApp.'}`),
       phone, phoneErr, phoneEcho,
       h('h3', {}, 'Pago'),
       h('p', {}, methods.length === 1 ? `Pagás con ${methods[0].label}.` : 'Medios de pago disponibles:'),
@@ -588,7 +588,7 @@ async function renderStatus() {
   // En demo no sale ningún mensaje real: se dice claramente.
   const demoNote = b.demoPayment || config.demo?.messaging
     ? h('p', { class: 'pill info demo-note' }, b.demoPayment ? 'Pago simulado · No se enviaron mensajes reales' : 'No se enviaron mensajes reales (WhatsApp todavía no está conectado)')
-    : null;
+    : null; // en producción config.demo.messaging es false: no se muestra
   const contact = b.businessPhone ? h('p', {}, 'Consultas: ', h('a', { href: `tel:${b.businessPhone.replace(/[^\d+]/g, '')}` }, b.businessPhone)) : null;
   let keepPolling = false;
   let head;
@@ -602,7 +602,7 @@ async function renderStatus() {
       h('h1', { 'data-focus': true }, 'Tu viaje está reservado'),
       h('p', {}, 'Tu código de reserva es'),
       h('p', {}, h('span', { class: 'code' }, b.code)),
-      h('p', {}, config.demo?.messaging ? 'Guardá este código o esta página.' : 'Te mandamos la confirmación por WhatsApp al celular que ingresaste. Guardá este código.'),
+      h('p', {}, !config.whatsapp ? 'Guardá este código o esta página.' : 'Te mandamos la confirmación por WhatsApp al celular que ingresaste. Guardá este código.'),
       demoNote);
     if (sameAsState) { state = { month: state.month }; save(); }
   } else if (b.status === 'conflict') {
@@ -617,7 +617,7 @@ async function renderStatus() {
       h('h1', { 'data-focus': true }, 'Esperando acreditación'),
       h('p', {}, 'Mercado Pago todavía está acreditando tu pago. Puede tardar unos minutos. No hace falta que pagues de nuevo.'),
       demoNote,
-      h('p', {}, config.demo?.messaging ? 'Esta página se actualiza sola cuando se acredita. Guardá el link para volver a verla.' : 'Podés cerrar esta página: cuando se acredite te avisamos por WhatsApp.'),
+      h('p', {}, !config.whatsapp ? 'Esta página se actualiza sola cuando se acredita. Guardá el link para volver a verla.' : 'Podés cerrar esta página: cuando se acredite te avisamos por WhatsApp.'),
       b.holdExpiresLabel ? h('p', {}, h('strong', {}, `Tu horario está guardado hasta las ${b.holdExpiresLabel} h.`)) : null);
   } else if (b.status === 'hold' && returned && b.paymentStatus === 'none') {
     // Volvió de Mercado Pago pero el pago no llegó: o todavía se está acreditando, o no lo completó.

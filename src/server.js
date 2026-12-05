@@ -11,6 +11,9 @@ if (missing.length) {
   process.exit(1);
 }
 
+if (cfg.appEnv === 'production' && cfg.demo.messaging) {
+  console.warn('WhatsApp no está conectado: los pasajeros ven la confirmación en la página y no reciben mensajes.');
+}
 if (cfg.neonUrlProblem) {
   console.warn(`NEON_DATABASE_URL ${cfg.neonUrlProblem}. Se sigue usando la base anterior (DATABASE_URL). Volvé a copiar la "Connection string" de Neon y pegala completa.`);
 }

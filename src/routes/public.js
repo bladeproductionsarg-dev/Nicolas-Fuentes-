@@ -21,6 +21,7 @@ export function publicRoutes(deps) {
   const { db, cfg, maps, payments } = deps;
   const r = express.Router();
   const demoFlags = async () => {
+    if (cfg.appEnv === 'production') return { maps: false, payments: false, messaging: false, any: false };
     const live = await payments.live();
     return { ...cfg.demo, payments: !live, any: cfg.demo.maps || cfg.demo.messaging || !live };
   };
@@ -35,6 +36,7 @@ export function publicRoutes(deps) {
       holdMin: s.hold_min,
       paymentMethods: cfg.paymentMethods.map((id) => ({ id, label: PAYMENT_METHOD_LABELS[id] || id })),
       demo: await demoFlags(),
+      whatsapp: !cfg.demo.messaging,
       appEnv: cfg.appEnv,
     });
   }));

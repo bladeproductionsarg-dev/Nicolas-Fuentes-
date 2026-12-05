@@ -363,7 +363,9 @@ export function driverRoutes(deps, auth) {
   // Peajes detectados en los caminos y sus importes (por sentido y franja horaria).
   r.get('/api/chofer/peajes', wrap(async (req, res) => {
     const { rows: plazas } = await db.query(
-      `SELECT p.*, (SELECT count(*)::int FROM toll_booths b WHERE b.plaza_id = p.id) AS booths FROM toll_plazas p ORDER BY p.source, p.name`,
+      `SELECT p.*, (SELECT count(*)::int FROM toll_booths b WHERE b.plaza_id = p.id) AS booths FROM toll_plazas p
+        WHERE $1 OR p.source <> 'prueba' ORDER BY p.source, p.name`,
+      [cfg.appEnv !== 'production'],
     );
     const { rows: rates } = await db.query(
       `SELECT id, plaza_id, direction, to_char(start_time, 'HH24:MI') AS start, to_char(end_time, 'HH24:MI') AS "end", amount FROM toll_rates ORDER BY start_time NULLS FIRST`,
@@ -466,7 +468,7 @@ function settingsView(s, cfg) {
     integrations: {
       maps: cfg.demo.maps ? 'demo' : 'google',
       payments: cfg.demo.payments ? 'demo' : 'mercadopago',
-      messaging: cfg.demo.messaging ? 'demo' : 'whatsapp',
+      messaging: cfg.demo.messaging ? (cfg.appEnv === 'production' ? 'none' : 'demo') : 'whatsapp',
     },
   };
 }

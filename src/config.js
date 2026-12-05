@@ -97,7 +97,6 @@ export function validateConfig(cfg) {
     if (!/^https:\/\//.test(cfg.publicUrl)) problems.push('PUBLIC_URL (https://…)');
     if (cfg.demo.maps) problems.push('MAPS_PROVIDER (osm o google)');
     if (cfg.demo.payments) problems.push('MP_CLIENT_ID y MP_CLIENT_SECRET (o MP_ACCESS_TOKEN)');
-    if (cfg.demo.messaging) problems.push('WHATSAPP_TOKEN y WHATSAPP_PHONE_NUMBER_ID');
   }
   return problems;
 }

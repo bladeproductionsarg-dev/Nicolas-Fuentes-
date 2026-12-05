@@ -578,7 +578,7 @@ async function renderSettings() {
   const INTEG = {
     maps: { demo: 'Demostración (direcciones de ejemplo)', google: 'Google Maps' },
     payments: { demo: 'Demostración (pagos simulados)', mercadopago_test: 'Mercado Pago · credenciales de prueba', mercadopago: 'Mercado Pago' },
-    messaging: { demo: 'Demostración (mensajes simulados)', whatsapp: 'WhatsApp Business' },
+    messaging: { demo: 'Demostración (mensajes simulados)', none: 'Sin WhatsApp (ven la confirmación en la página)', whatsapp: 'WhatsApp Business' },
   };
 
   async function submit(e) {
@@ -620,7 +620,7 @@ async function renderSettings() {
       h('h2', {}, 'Conexiones'),
       h('ul', {},
         h('li', {}, 'Mapas: ', h('strong', {}, INTEG.maps[s.integrations.maps])),
-        h('li', {}, 'Pagos: ', h('strong', {}, !s.mercadopago?.simulated && (s.mercadopago?.connected || s.mercadopago?.usingAgencyToken) ? 'Mercado Pago' : INTEG.payments.demo)),
+        h('li', {}, 'Pagos: ', h('strong', {}, !s.mercadopago?.simulated && (s.mercadopago?.connected || s.mercadopago?.usingAgencyToken) ? 'Mercado Pago' : config.appEnv === 'production' ? 'Falta conectar Mercado Pago' : INTEG.payments.demo)),
         h('li', {}, 'Mensajes al pasajero: ', h('strong', {}, INTEG.messaging[s.integrations.messaging])),
         h('li', {}, 'Avisos al chofer: ', h('strong', {}, 'Notificación web')))));
 }
@@ -699,7 +699,7 @@ async function renderMessages() {
   frame('Mensajes', h('p', {}, 'Cargando…'));
   const d = await api('/api/chofer/mensajes');
   const ST = {
-    simulated: ['info', 'Simulado · no se envió'],
+    simulated: ['info', config.appEnv === 'production' ? 'No enviado · WhatsApp no conectado' : 'Simulado · no se envió'],
     accepted: ['warn', 'Enviado · sin confirmación de entrega'],
     delivered: ['ok', 'Entregado'],
     failed: ['err', 'Falló'],
