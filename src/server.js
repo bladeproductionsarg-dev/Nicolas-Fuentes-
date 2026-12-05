@@ -47,7 +47,7 @@ const { deps } = app.locals;
 app.listen(cfg.port, () => {
   const mode = (on, real) => (on ? 'DEMOSTRACIÓN' : real);
   console.log(`Reservas escuchando en ${cfg.publicUrl} (APP_ENV=${cfg.appEnv})`);
-  console.log(`  Mapas:    ${mode(cfg.demo.maps, 'Google Maps')}`);
+  console.log(`  Mapas:    ${mode(cfg.demo.maps, cfg.maps.provider === 'google' ? 'Google Maps' : 'OpenStreetMap')}`);
   console.log(`  Pagos:    ${mode(cfg.demo.payments, cfg.mercadopago.accessToken.startsWith('TEST-') ? 'Mercado Pago (credenciales de prueba)' : 'Mercado Pago')}`);
   console.log(`  Mensajes: ${mode(cfg.demo.messaging, 'WhatsApp Cloud API')} [${deps.messenger.name}]`);
 });

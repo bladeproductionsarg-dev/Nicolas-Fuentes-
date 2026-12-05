@@ -466,7 +466,7 @@ function settingsView(s, cfg) {
     holdMin: s.hold_min,
     horizonDays: s.horizon_days,
     integrations: {
-      maps: cfg.demo.maps ? 'demo' : 'google',
+      maps: cfg.demo.maps ? 'demo' : cfg.maps.provider === 'google' ? 'google' : 'osm',
       payments: cfg.demo.payments ? 'demo' : 'mercadopago',
       messaging: cfg.demo.messaging ? (cfg.appEnv === 'production' ? 'none' : 'demo') : 'whatsapp',
     },

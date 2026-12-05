@@ -576,7 +576,7 @@ async function renderSettings() {
     h('input', { id, value: v[id] ?? '', ...attrs, oninput: (e) => { v[id] = e.target.value; } }),
   ];
   const INTEG = {
-    maps: { demo: 'Demostración (direcciones de ejemplo)', google: 'Google Maps' },
+    maps: { demo: 'Demostración (direcciones de ejemplo)', google: 'Google Maps', osm: 'OpenStreetMap' },
     payments: { demo: 'Demostración (pagos simulados)', mercadopago_test: 'Mercado Pago · credenciales de prueba', mercadopago: 'Mercado Pago' },
     messaging: { demo: 'Demostración (mensajes simulados)', none: 'Sin WhatsApp (ven la confirmación en la página)', whatsapp: 'WhatsApp Business' },
   };
