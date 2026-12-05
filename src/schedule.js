@@ -1,7 +1,7 @@
 // Turnos calculados para un recorrido concreto.
 //
 // Un horario se ofrece solo si:
-//  1. Nicolás llega a buscar al pasajero a tiempo:
+//  1. Nicolas llega a buscar al pasajero a tiempo:
 //     fin del viaje anterior + margen + manejo hasta el nuevo origen ≤ hora pedida.
 //     (Si es el primero del día: inicio de la jornada + manejo desde la base ≤ hora pedida.)
 //  2. Después llega a su próxima reserva:
@@ -77,7 +77,7 @@ export async function loadDay(db, date, { excludeBookingId = null } = {}) {
 // ───────────── Tiempos de manejo ─────────────
 
 /**
- * Calcula (una sola vez) los tramos que Nicolás maneja vacío para este recorrido:
+ * Calcula (una sola vez) los tramos que Nicolas maneja vacío para este recorrido:
  * desde la base y desde el destino de cada viaje del día hasta el nuevo origen,
  * y desde el nuevo destino hasta la búsqueda de cada viaje del día.
  */
@@ -180,7 +180,7 @@ export const REASON_MESSAGES = {
 
 const quotePoints = (q) => ({ origin: pt(q.origin_lat, q.origin_lng), dest: pt(q.dest_lat, q.dest_lng) });
 
-/** Horarios que Nicolás realmente puede cumplir para este recorrido en una fecha. */
+/** Horarios que Nicolas realmente puede cumplir para este recorrido en una fecha. */
 export async function routeSlots(deps, quote, date, { excludeBookingId = null, memo = new Map() } = {}) {
   const day = await loadDay(deps.db, date, { excludeBookingId });
   const { origin, dest } = quotePoints(quote);

@@ -19,7 +19,7 @@ before(async () => {
   await env.call('POST', '/api/chofer/viajes', { date: '2026-12-15', time: '09:00', name: 'Ana', phone: '11 3333 4444', quoteId: q.data.quote.id }, { cookie });
   await env.call('POST', '/api/chofer/tramos', { fromId: 'prueba-club', toId: 'prueba-estacion', kind: 'pozos' }, { cookie });
   await env.call('POST', '/api/chofer/bloqueos', { date: '2026-12-20', allDay: true }, { cookie });
-  await env.call('PUT', '/api/chofer/ajustes', { ratePerKm: 1100, businessName: 'Viajes Nicolás Fuentes' }, { cookie });
+  await env.call('PUT', '/api/chofer/ajustes', { ratePerKm: 1100, businessName: 'Viajes Nicolas Fuentes' }, { cookie });
 });
 after(async () => { await env?.stop(); });
 
@@ -36,7 +36,7 @@ test('copia todas las tablas, conserva los contadores y no vuelve a copiar', asy
       assert.equal(b, a, `tabla ${t}`);
     }
     const s = (await target.query('SELECT business_name, rate_per_km FROM settings WHERE id = 1')).rows[0];
-    assert.equal(s.business_name, 'Viajes Nicolás Fuentes');
+    assert.equal(s.business_name, 'Viajes Nicolas Fuentes');
     assert.equal(s.rate_per_km, 1100);
     const bk = (await target.query(`SELECT passenger_name, status, occupied, tolls, route_label FROM bookings ORDER BY start_at`)).rows;
     assert.deepEqual(bk.map((x) => [x.passenger_name, x.status]), [['Rosa', 'confirmed'], ['Ana', 'confirmed']]);

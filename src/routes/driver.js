@@ -136,7 +136,7 @@ export function driverRoutes(deps, auth) {
     });
   }));
 
-  // Tramos en mal estado que marca Nicolás.
+  // Tramos en mal estado que marca Nicolas.
   r.get('/api/chofer/tramos', wrap(async (req, res) => {
     const { rows } = await db.query('SELECT * FROM road_reports ORDER BY resolved_at NULLS FIRST, created_at DESC LIMIT 100');
     res.json({ reports: rows.map(roadReportView) });
@@ -271,7 +271,7 @@ export function driverRoutes(deps, auth) {
     }
   }));
 
-  // Base de salida: desde dónde sale Nicolás al empezar la jornada (para el primer viaje del día).
+  // Base de salida: desde dónde sale Nicolas al empezar la jornada (para el primer viaje del día).
   r.put('/api/chofer/base', wrap(async (req, res) => {
     const id = String(req.body?.placeId || '');
     const r2 = await deps.maps.resolve(id, String(req.body?.session || '') || undefined);

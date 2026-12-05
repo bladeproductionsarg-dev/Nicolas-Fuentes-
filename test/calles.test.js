@@ -127,7 +127,7 @@ test('la agenda guarda el camino pagado: sin peaje → Waze evitando peajes; con
   assert.match(t2.routeLabel, /^Por autopista/);
   assert.equal(new URL(wazeUrl({ lat: t1.destLat, lng: t1.destLng, avoidTolls: t1.tollFree === true })).searchParams.get('avoid_tolls'), 'true');
   assert.equal(new URL(wazeUrl({ lat: t2.destLat, lng: t2.destLng, avoidTolls: t2.tollFree === true })).searchParams.get('avoid_tolls'), 'false');
-  // Preferencias de Nicolás para ir a buscar al pasajero.
+  // Preferencias de Nicolas para ir a buscar al pasajero.
   const s = await env.call('PUT', '/api/chofer/ajustes', { pickupAvoidTolls: true, avoidUnpaved: false }, { cookie });
   assert.equal(s.data.pickupAvoidTolls, true);
   assert.equal(s.data.avoidUnpaved, false);

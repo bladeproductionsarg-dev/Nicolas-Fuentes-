@@ -8,7 +8,7 @@ ALTER TABLE settings
 UPDATE settings
    SET margin_min = 5,
        slot_step_min = 30,
-       base_label = 'Prueba · Base de Nicolás, Ituzaingó',
+       base_label = 'Prueba · Base de Nicolas, Ituzaingó',
        base_lat = -34.648,
        base_lng = -58.679
  WHERE id = 1;

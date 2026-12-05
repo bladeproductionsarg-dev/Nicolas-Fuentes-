@@ -3,7 +3,7 @@
 // 1. El mapa (OSRM) devuelve los nodos de OpenStreetMap por los que pasa el recorrido.
 // 2. Se consulta en OpenStreetMap cuáles son cabinas de peaje (barrier=toll_booth): así se sabe qué peajes
 //    atraviesa de verdad cada camino, una vez por cruce.
-// 3. Las cabinas se agrupan en plazas. OpenStreetMap no informa precios: Nicolás carga el importe de cada
+// 3. Las cabinas se agrupan en plazas. OpenStreetMap no informa precios: Nicolas carga el importe de cada
 //    plaza en su panel, por sentido y franja horaria si corresponde. Sin importe → "Peaje a confirmar".
 import { localParts, timeToMinutes } from './time.js';
 

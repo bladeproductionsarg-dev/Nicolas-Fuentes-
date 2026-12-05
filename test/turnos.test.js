@@ -1,5 +1,5 @@
 // Turnos calculados por recorrido, con los lugares de prueba de Ituzaingó y sus tiempos fijos
-// (ver src/maps/test-places.js). Reproducen los ejemplos que pidió Nicolás.
+// (ver src/maps/test-places.js). Reproducen los ejemplos que pidió Nicolas.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startEnv } from './helpers.js';

@@ -1,8 +1,8 @@
-// Tramos que Nicolás marca en mal estado (pozos, lomas de burro, calzada deteriorada).
+// Tramos que Nicolas marca en mal estado (pozos, lomas de burro, calzada deteriorada).
 //
 // Un camino "pasa por" un tramo marcado si recorre buena parte de esa cuadra en la misma dirección
 // de la calle: cruzarla en una esquina no cuenta. Se usa la geometría del recorrido que da el mapa.
-// La falta de marcas no significa que una calle esté en buen estado: solo refleja lo que Nicolás anotó.
+// La falta de marcas no significa que una calle esté en buen estado: solo refleja lo que Nicolas anotó.
 
 export const KIND_LABELS = {
   pozos: 'pozos',

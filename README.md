@@ -79,7 +79,7 @@ test/e2e/            recorridos en navegador móvil (Playwright, Python)
 ## Cómo se calculan los turnos
 
 El pasajero elige **día → recorrido → horario**. Los horarios que ve ya están calculados para su recorrido
-(`src/schedule.js`). La hora elegida es la hora en que Nicolás tiene que estar en la dirección de búsqueda.
+(`src/schedule.js`). La hora elegida es la hora en que Nicolas tiene que estar en la dirección de búsqueda.
 Un horario de la grilla (cada 30 minutos, configurable) se ofrece solo si:
 
 1. **Llega a buscarlo:** fin del viaje anterior + margen operativo + manejo hasta el nuevo origen ≤ hora pedida.
@@ -131,7 +131,7 @@ calles internas sin peaje), el pasajero ve las dos opciones con su duración y s
 
 - Importe de cada opción = km de ese camino × tarifa + peajes que atraviesa (una vez por cruce).
 - Las cabinas se agrupan en plazas, que aparecen solas en *Mi agenda → Peajes* la primera vez que se cotiza un camino
-  que las cruza. OpenStreetMap no informa precios: Nicolás carga el importe por sentido (hacia Capital / hacia
+  que las cruza. OpenStreetMap no informa precios: Nicolas carga el importe por sentido (hacia Capital / hacia
   Provincia / ambos) y, si corresponde, por franja horaria (hora pico).
 - Sin importe → «Peaje a confirmar»: esa opción no se puede pagar y se ofrece la que no tiene peaje.
 - La reserva guarda el camino y el desglose (viaje, peajes, total). El importe enviado a Mercado Pago es ese total.
@@ -158,8 +158,8 @@ se abrió, pasa a la web de Waze. Google Maps queda como alternativa debajo de c
 - Tramo con pasajero: `avoid_tolls=true` si eligió el camino sin peaje; `false` si pagó la autopista. Junto al botón
   se ve el camino acordado y el importe cobrado («Por calles internas · Sin peaje · Cobrado $…»), aunque Waze
   sugiera otro recorrido por tránsito.
-- Tramo para ir a buscarlo: preferencias de Nicolás en *Mi agenda → Navegación con Waze* (evitar peajes).
-- Calles sin pavimentar: `avoid_trails=avoid_all` si Nicolás lo activa; `allow` si no.
+- Tramo para ir a buscarlo: preferencias de Nicolas en *Mi agenda → Navegación con Waze* (evitar peajes).
+- Calles sin pavimentar: `avoid_trails=avoid_all` si Nicolas lo activa; `allow` si no.
 - Si un viaje se cargó con la dirección escrita (sin ubicación exacta), el botón abre la búsqueda de Waze
   (`q=calle altura, localidad`) sin arrancar la navegación, para revisar el lugar antes de salir.
 

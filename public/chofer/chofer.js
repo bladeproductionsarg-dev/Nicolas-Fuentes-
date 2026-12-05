@@ -65,7 +65,7 @@ const pickupUrl = (t) => googleUrl({ lat: t.originLat, lng: t.originLng, label: 
 const tripUrl = (t) => googleUrl({ lat: t.destLat, lng: t.destLng, label: t.destination }, { lat: t.originLat, lng: t.originLng, label: t.origin });
 
 // ───────── Navegación (Waze, con Google Maps como alternativa) ─────────
-// Preferencias de Nicolás (Mi agenda): evitar peajes al ir a buscar al pasajero y evitar caminos sin pavimentar.
+// Preferencias de Nicolas (Mi agenda): evitar peajes al ir a buscar al pasajero y evitar caminos sin pavimentar.
 let navPrefs = { pickupAvoidTolls: false, avoidUnpaved: true };
 async function loadNavPrefs() {
   try {

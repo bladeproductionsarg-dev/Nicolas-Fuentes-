@@ -1,4 +1,4 @@
--- Preferencias de navegación de Nicolás (Waze) y tramos que él marca en mal estado.
+-- Preferencias de navegación de Nicolas (Waze) y tramos que él marca en mal estado.
 ALTER TABLE settings
   ADD COLUMN pickup_avoid_tolls boolean NOT NULL DEFAULT false, -- al ir a buscar al pasajero
   ADD COLUMN avoid_unpaved      boolean NOT NULL DEFAULT true;  -- caminos sin pavimentar (avoid_trails de Waze)

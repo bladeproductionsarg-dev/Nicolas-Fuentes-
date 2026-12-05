@@ -6,7 +6,7 @@
 const P = (key, name, lat, lng) => ({ key, id: `prueba-${key}`, main: `Prueba · ${name}`, secondary: 'Ituzaingó · tiempos de prueba', lat, lng });
 
 export const TEST_PLACES = [
-  P('base', 'Base de Nicolás', -34.648, -58.679),
+  P('base', 'Base de Nicolas', -34.648, -58.679),
   P('ana', 'Casa de Ana', -34.642, -58.683),
   P('muni', 'Municipalidad de Ituzaingó', -34.6588, -58.6671),
   P('cerca', 'Pasajero cercano', -34.665, -58.66),

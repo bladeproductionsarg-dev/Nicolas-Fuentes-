@@ -1,6 +1,6 @@
 -- Elección de camino y peajes.
 -- Las cabinas (barrier=toll_booth de OpenStreetMap) se detectan sobre el recorrido; se agrupan en plazas
--- y Nicolás carga el importe de cada plaza, por sentido y franja horaria si hace falta.
+-- y Nicolas carga el importe de cada plaza, por sentido y franja horaria si hace falta.
 CREATE TABLE toll_plazas (
   id          serial PRIMARY KEY,
   name        text NOT NULL,

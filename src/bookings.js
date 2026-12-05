@@ -74,7 +74,7 @@ const viableVs = (alt, base) => alt.durationSeconds <= base.durationSeconds * 1.
 
 /**
  * Caminos que se le ofrecen al pasajero:
- * - Se descarta un camino que pasa por tramos que Nicolás marcó en mal estado si hay otro viable, del mismo tipo
+ * - Se descarta un camino que pasa por tramos que Nicolas marcó en mal estado si hay otro viable, del mismo tipo
  *   (con o sin peaje), que pasa por menos tramos marcados.
  * - De los que quedan: el más rápido y, si hay, una alternativa razonable que se diferencie en el peaje.
  */
