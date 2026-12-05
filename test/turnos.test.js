@@ -108,8 +108,8 @@ test('dos pasajeros reservan a la vez viajes incompatibles a horas distintas: so
   const b = await slotsFor(date, 'estacion', 'udaondo');
   assert.ok(a.times.includes('08:30') && b.times.includes('09:00'));
   const [ra, rb] = await Promise.all([
-    env.call('POST', '/api/bookings', { quoteId: a.data.quote.id, date, time: '08:30', name: 'Pasajera A', phone: '11 2345 6789' }),
-    env.call('POST', '/api/bookings', { quoteId: b.data.quote.id, date, time: '09:00', name: 'Pasajero B', phone: '11 2345 6788' }),
+    env.call('POST', '/api/bookings', { quoteId: a.data.quote.id, date, time: '08:30', name: 'Pasajera A', phone: '11 2345 6789', passengers: 2 }),
+    env.call('POST', '/api/bookings', { quoteId: b.data.quote.id, date, time: '09:00', name: 'Pasajero B', phone: '11 2345 6788', passengers: 2 }),
   ]);
   const statuses = [ra.status, rb.status].sort();
   assert.deepEqual(statuses, [201, 409]);
@@ -123,7 +123,7 @@ test('al pagar se revalida contra la agenda vigente', async () => {
   assert.ok(p.times.includes('08:30'));
   // Mientras tanto, el chofer carga un viaje a las 9:00 en la Estación.
   await driverTrip(date, '09:00', 'estacion', 'udaondo');
-  const r = await env.call('POST', '/api/bookings', { quoteId: p.data.quote.id, date, time: '08:30', name: 'Rosa', phone: '11 2345 6789' });
+  const r = await env.call('POST', '/api/bookings', { quoteId: p.data.quote.id, date, time: '08:30', name: 'Rosa', phone: '11 2345 6789', passengers: 2 });
   assert.equal(r.status, 409);
   assert.equal(r.data.error, 'not_available');
   assert.ok(r.data.suggestions.length > 0);

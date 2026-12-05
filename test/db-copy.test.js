@@ -13,7 +13,7 @@ before(async () => {
   cookie = login.headers.get('set-cookie').split(';')[0];
   // Datos de todo tipo: reservas pagadas, viaje cargado a mano, peaje con importe, calle marcada, bloqueo.
   const r = await env.call('POST', '/api/routes', { originId: 'prueba-ramos', destinationId: 'prueba-centro', date: '2026-12-14' });
-  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[0].quote.id, date: '2026-12-14', time: '10:00', name: 'Rosa', phone: '11 2345 6789' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[0].quote.id, date: '2026-12-14', time: '10:00', name: 'Rosa', phone: '11 2345 6789', passengers: 2 });
   await env.call('POST', `/api/demo/checkout/${checkoutIdOf(b)}`, { outcome: 'approve' });
   const q = await env.call('POST', '/api/chofer/cotizar', { originId: 'prueba-cerca', destinationId: 'prueba-club' }, { cookie });
   await env.call('POST', '/api/chofer/viajes', { date: '2026-12-15', time: '09:00', name: 'Ana', phone: '11 3333 4444', quoteId: q.data.quote.id }, { cookie });

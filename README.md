@@ -140,6 +140,12 @@ calles internas sin peaje), el pasajero ve las dos opciones con su duración y s
 - Lugares de prueba: **Prueba · Ramos Mejía (estación)** → **Prueba · Ituzaingó Centro**: por autopista 27 min con
   «Prueba · Peaje Acceso Oeste» ($1.200), por calles internas 37 min sin peaje.
 
+## Pasajeros, música y guía
+
+- **Cantidad de pasajeros:** el pasajero tiene que elegirla antes de pagar (botones del 1 al máximo). El máximo se cambia en el panel, en "Tarifa y ajustes" → "Pasajeros como máximo por viaje" (por defecto, 4). El chofer la ve en cada viaje y en el aviso de viaje confirmado.
+- **Playlist:** campo opcional para pegar el link que se copia con "Compartir" en Spotify, YouTube / YouTube Music, Apple Music, Deezer, SoundCloud, Tidal o Amazon Music. Se aceptan solo esos servicios. El chofer ve el botón "Playlist de …" en el viaje para abrirla.
+- **Guía para pasajeros nuevos:** no se abre sola. La primera vez aparece una tarjeta chica sobre el calendario con "Ver cómo funciona" o "Saltar"; el botón "Ayuda" del encabezado la abre siempre. En el celular se ve en pantalla completa.
+
 ## Navegación con Waze y calles en mal estado
 
 **Waze por tramo.** Cada viaje de la agenda tiene dos tramos: *1 · Buscar al pasajero* con «Ir a buscar al pasajero»
@@ -219,7 +225,7 @@ Al pasajero, al celular que cargó en la reserva (se le muestra antes de pagar).
 ### Plantillas de WhatsApp a aprobar (categoría “Utilidad”, idioma es_AR)
 
 - `viaje_confirmado_pasajero`: «Tu viaje está confirmado. Código: {{1}}. Fecha: {{2}}. Te buscamos a las {{3}} h en {{4}}. Destino: {{5}}. Camino: {{6}}. Total abonado: {{7}}.»
-- `viaje_confirmado_chofer`: «Tenés un viaje confirmado. Buscalo a las {{1}} h ({{2}}) en {{3}}. Destino: {{4}}. Camino: {{5}}. Pasajero: {{6}} ({{7}}). Total abonado: {{8}}. Código: {{9}}.»
+- `viaje_confirmado_chofer`: «Tenés un viaje confirmado. Buscalo a las {{1}} h ({{2}}) en {{3}}. Destino: {{4}}. Camino: {{5}}. Pasajero: {{6}} ({{7}}). Total abonado: {{8}}. Código: {{9}}. Viajan: {{10}}.»
 - `pago_horario_ocupado_pasajero`: «Recibimos tu pago de {{4}} (código {{1}}), pero el horario del {{2}} a las {{3}} h ya fue tomado. Nos vamos a comunicar para ofrecerte otro horario o devolverte el dinero.»
 - `pago_horario_ocupado_chofer`: «Pago aprobado con horario ocupado. Código: {{1}}. Fecha: {{2}} {{3}} h. Importe: {{4}}. Pasajero: {{5}} (+{{6}}). Coordiná otro horario o la devolución.»
 

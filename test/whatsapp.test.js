@@ -28,7 +28,7 @@ const statusWebhook = (id, status) => env.call('POST', '/api/webhooks/whatsapp',
 
 test('aceptado → entregado solo con la confirmación de WhatsApp; el aviso fallido se reintenta solo', async () => {
   const r = await env.call('POST', '/api/routes', { originId: 'prueba-cerca', destinationId: 'prueba-club', date: '2026-12-14' });
-  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[0].quote.id, date: '2026-12-14', time: '10:00', name: 'Ana', phone: '11 2222 2222' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[0].quote.id, date: '2026-12-14', time: '10:00', name: 'Ana', phone: '11 2222 2222', passengers: 2 });
   await env.call('POST', `/api/demo/checkout/${checkoutIdOf(b)}`, { outcome: 'approve' });
   const rows = async () => (await env.db.query('SELECT id, recipient, status, provider_message_id, last_error FROM notifications ORDER BY recipient')).rows;
   let [driver, passenger] = await rows();

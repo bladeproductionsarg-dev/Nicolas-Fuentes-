@@ -112,9 +112,9 @@ test('la agenda guarda el camino pagado: sin peaje → Waze evitando peajes; con
   const date = '2026-12-16';
   const r = await routes(date);
   const [auto, internas] = r.data.options;
-  const b1 = await env.call('POST', '/api/bookings', { quoteId: internas.quote.id, date, time: '09:00', name: 'Sin peaje', phone: '11 2222 1111' });
+  const b1 = await env.call('POST', '/api/bookings', { quoteId: internas.quote.id, date, time: '09:00', name: 'Sin peaje', phone: '11 2222 1111', passengers: 2 });
   await env.call('POST', `/api/demo/checkout/${checkoutIdOf(b1)}`, { outcome: 'approve' });
-  const b2 = await env.call('POST', '/api/bookings', { quoteId: auto.quote.id, date, time: '15:00', name: 'Con peaje', phone: '11 2222 3333' });
+  const b2 = await env.call('POST', '/api/bookings', { quoteId: auto.quote.id, date, time: '15:00', name: 'Con peaje', phone: '11 2222 3333', passengers: 2 });
   await env.call('POST', `/api/demo/checkout/${checkoutIdOf(b2)}`, { outcome: 'approve' });
   const ag = await env.call('GET', `/api/chofer/agenda?date=${date}`, undefined, { cookie });
   const [t1, t2] = ag.data.trips;

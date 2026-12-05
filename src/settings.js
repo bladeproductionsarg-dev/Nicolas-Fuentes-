@@ -25,6 +25,7 @@ const EDITABLE = {
   min_notice_min: (v) => Number.isInteger(v) && v >= 0 && v <= 7 * 24 * 60,
   hold_min: (v) => Number.isInteger(v) && v >= 5 && v <= 60,
   horizon_days: (v) => Number.isInteger(v) && v >= 1 && v <= 365,
+  max_passengers: (v) => Number.isInteger(v) && v >= 1 && v <= 20,
 };
 
 export async function updateSettings(db, patch) {

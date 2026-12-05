@@ -65,9 +65,10 @@ export function buildMessage(booking, settings, recipient, kind) {
     };
   }
   if (kind === 'confirmed' && recipient === 'driver') {
+    const pasajeros = booking.passengers ? (booking.passengers === 1 ? '1 pasajero' : `${booking.passengers} pasajeros`) : 'sin indicar';
     return {
-      params: [hora, fecha, booking.origin_label, booking.dest_label, camino, booking.passenger_name, phone, total, booking.code],
-      body: `Tenés un viaje confirmado 🚗\n⏰ BUSCALO A LAS ${hora} h · ${fecha}\n📍 EN: ${booking.origin_label}\nDestino: ${booking.dest_label}\nCamino: ${camino}\nPasajero: ${booking.passenger_name} · ${phone}\nTotal abonado: ${total}\nCódigo: ${booking.code}`,
+      params: [hora, fecha, booking.origin_label, booking.dest_label, camino, booking.passenger_name, phone, total, booking.code, pasajeros],
+      body: `Tenés un viaje confirmado 🚗\n⏰ BUSCALO A LAS ${hora} h · ${fecha}\n📍 EN: ${booking.origin_label}\nDestino: ${booking.dest_label}\nCamino: ${camino}\nPasajero: ${booking.passenger_name} · ${phone}\nViajan: ${pasajeros}${booking.playlist_url ? `\n🎵 Playlist: ${booking.playlist_url}` : ''}\nTotal abonado: ${total}\nCódigo: ${booking.code}`,
     };
   }
   if (kind === 'conflict' && recipient === 'passenger') {
@@ -103,8 +104,8 @@ export function driverPushPayload(n) {
     const [code, fecha, hora, total, nombre] = p;
     return { title: 'Pago con horario ocupado', body: `${nombre} pagó ${total} por el ${fecha} a las ${hora} h, pero ese horario ya está tomado. Revisalo en el panel.`, tag: code, url: '/chofer?ver=revisar' };
   }
-  const [hora, fecha, origen, , camino, nombre, , total, code] = p;
-  return { title: `Tenés un viaje confirmado · ${hora} h`, body: `Buscalo en ${origen}\n${fecha} · ${nombre} · ${total}\n${camino}`, tag: code, url: '/chofer' };
+  const [hora, fecha, origen, , camino, nombre, , total, code, pasajeros] = p;
+  return { title: `Tenés un viaje confirmado · ${hora} h`, body: `Buscalo en ${origen}\n${fecha} · ${nombre}${pasajeros ? ` (${pasajeros})` : ''} · ${total}\n${camino}`, tag: code, url: '/chofer' };
 }
 
 async function sendClaimed(db, messenger, cfg, rows) {

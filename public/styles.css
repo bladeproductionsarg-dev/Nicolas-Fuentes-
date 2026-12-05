@@ -334,25 +334,35 @@ main, .card { overflow-wrap: anywhere; }
 .help-btn { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .4rem .75rem; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--paper); color: var(--ink); font: inherit; font-size: .9375rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .help-btn:hover { background: var(--mist); }
 .help-q { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: var(--brand); color: #fff; font-size: .8125rem; }
-dialog.tutorial { width: min(28rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 1.1rem 1.1rem 1rem; border: 0; border-radius: var(--r-lg); box-shadow: var(--shadow-pop); color: var(--ink); background: var(--paper); overflow: auto; }
+dialog.tutorial { width: min(28rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 1rem 1.1rem 1rem; border: 0; border-radius: var(--r-lg); box-shadow: var(--shadow-pop); color: var(--ink); background: var(--paper); overflow: hidden; }
+dialog.tutorial[open] { display: flex; flex-direction: column; }
 dialog.tutorial::backdrop { background: rgba(17, 24, 39, .45); }
+/* En el celular la guía ocupa toda la pantalla, como una pantalla más de la página. */
 @media (max-width: 520px) {
-  dialog.tutorial { margin: auto auto 0; width: 100vw; max-width: 100vw; border-radius: var(--r-lg) var(--r-lg) 0 0; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+  dialog.tutorial { margin: 0; inset: 0; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; box-shadow: none;
+    padding: calc(.75rem + env(safe-area-inset-top)) 1.25rem calc(1rem + env(safe-area-inset-bottom)); }
+  dialog.tutorial::backdrop { background: var(--paper); }
 }
-.tut-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-.tut-kicker { margin: 0; font-size: .9375rem; font-weight: 600; color: var(--accent); }
-.tut-skip { min-height: 2.75rem; padding: 0 .25rem; }
-.tut-stage { overflow: hidden; }
+.tut-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-bottom: .6rem; border-bottom: 1px solid var(--line); }
+.tut-kicker { margin: 0; font-size: 1rem; font-weight: 600; color: var(--ink); }
+.tut-close { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font-size: 1rem; line-height: 1; }
+.tut-stage { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: .5rem; }
+.tut-foot { flex: none; padding-top: .5rem; }
+.tut-invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin: 0 0 1rem; padding: .8rem 1rem; border-radius: var(--r); background: var(--paper); border: 1px solid var(--line); }
+.tut-invite p { margin: 0; flex: 1 1 14rem; font-size: .9375rem; color: var(--ink-2); }
+.tut-invite p strong { color: var(--ink); }
+.tut-invite-actions { display: flex; align-items: center; gap: .25rem; }
+.tut-invite-actions .btn-link { min-height: 2.75rem; padding: 0 .75rem; }
 .tut-panel h2 { margin: .9rem 0 .35rem; font-size: 1.375rem; line-height: 1.25; }
-.tut-text { margin: 0; font-size: 1.0625rem; line-height: 1.55; color: var(--ink-2); min-height: 6.2em; }
+.tut-text { margin: 0; font-size: 1.0625rem; line-height: 1.55; color: var(--ink-2); }
 .tut-panel.in-next { animation: tut-in-next 260ms var(--ease); }
 .tut-panel.in-prev { animation: tut-in-prev 260ms var(--ease); }
 @keyframes tut-in-next { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 @keyframes tut-in-prev { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
-.tut-dots { display: flex; justify-content: center; gap: .45rem; margin: 1rem 0 .25rem; }
+.tut-dots { display: flex; justify-content: center; gap: .45rem; margin: .25rem 0 .75rem; }
 .tut-dots span { width: .5rem; height: .5rem; border-radius: 999px; background: var(--line-strong); transition: width var(--t) var(--ease), background var(--t); }
 .tut-dots span.on { width: 1.4rem; background: var(--brand); }
-.tut-count { margin: 0 0 .75rem; text-align: center; font-size: .875rem; color: var(--ink-3); }
+.tut-count { margin: .1rem 0 0; font-size: .875rem; color: var(--ink-3); }
 .tut-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: .6rem; }
 .tut-actions .tut-back[hidden] + .tut-next { grid-column: 1 / -1; }
 .tut-actions button { min-height: 3.25rem; margin: 0; }
@@ -400,3 +410,14 @@ dialog.tutorial::backdrop { background: rgba(17, 24, 39, .45); }
   .help-long { display: none; }
   .help-short { display: inline; }
 }
+
+/* ───────── Cantidad de pasajeros ───────── */
+.pax-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); gap: .5rem; margin: .35rem 0 .25rem; max-width: 22rem; }
+.pax { min-height: 3.25rem; padding: 0; border-radius: var(--r); font-size: 1.125rem; font-weight: 600; }
+.pax.selected { background: var(--brand); border-color: var(--brand); color: #fff; box-shadow: var(--shadow-pop); }
+.pax-group[aria-invalid="true"] .pax { border-color: var(--err, #b42318); }
+.playlist-link { display: inline-flex; align-items: center; gap: .4rem; }
+.trip-extras { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .4rem 0; }
+.trip-extras .pill { display: inline-flex; align-items: center; gap: .35rem; }
+.trip-extras svg, .btn-music svg { width: 1.1rem; height: 1.1rem; }
+.btn-music { display: inline-flex; align-items: center; gap: .4rem; }

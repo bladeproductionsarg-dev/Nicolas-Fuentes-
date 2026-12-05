@@ -34,6 +34,7 @@ export function publicRoutes(deps) {
       today: localParts(now()).date,
       slotStepMin: s.slot_step_min,
       holdMin: s.hold_min,
+      maxPassengers: s.max_passengers,
       paymentMethods: cfg.paymentMethods.map((id) => ({ id, label: PAYMENT_METHOD_LABELS[id] || id })),
       demo: await demoFlags(),
       whatsapp: !cfg.demo.messaging,
@@ -121,9 +122,9 @@ export function publicRoutes(deps) {
   }));
 
   r.post('/api/bookings', wrap(async (req, res) => {
-    const { quoteId, date, time, name, phone, replace } = req.body || {};
+    const { quoteId, date, time, name, phone, passengers, playlist, replace } = req.body || {};
     validDateTime(date, time);
-    const { booking, checkout } = await createBookingAndCheckout(deps, { quoteId, date, time, name, phone, replace });
+    const { booking, checkout } = await createBookingAndCheckout(deps, { quoteId, date, time, name, phone, passengers, playlist, replace });
     res.status(201).json({ code: booking.code, token: booking.access_token, holdExpiresAt: booking.hold_expires_at, checkoutUrl: checkout.redirectUrl });
   }));
 

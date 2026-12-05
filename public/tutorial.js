@@ -1,5 +1,6 @@
 // Guía para pasajeros nuevos: cinco pasos cortos que explican cómo reservar.
-// Aparece sola la primera vez (en la pantalla de inicio) y se puede volver a abrir con "¿Cómo funciona?".
+// No se abre sola: la primera vez se ofrece en una tarjeta chica ("Ver cómo funciona" / "Saltar")
+// y siempre se puede abrir con el botón "Ayuda" del encabezado.
 import { h } from './ui.js';
 
 const SEEN_KEY = 'guia-pasajero-v1';
@@ -73,7 +74,7 @@ function steps(config) {
     },
     {
       title: 'Revisá y pagá',
-      text: `Mirá el resumen: dirección, hora, precio y tu celular. Si algo está mal, tocá "Cambiar". Pagás con Mercado Pago; mientras pagás, tu horario queda guardado ${hold} minutos.`,
+      text: `Mirá el resumen y si algo está mal tocá "Cambiar". Elegí cuántos pasajeros viajan, dejá tu celular y, si querés, pegá el link de tu playlist para el viaje. Pagás con Mercado Pago; mientras pagás, tu horario queda guardado ${hold} minutos.`,
       art: () => artReview(hold),
     },
     {
@@ -98,10 +99,10 @@ export function openTutorial(config) {
   const next = h('button', { type: 'button', class: 'btn-primary tut-next', onclick: () => (i === list.length - 1 ? close() : show(i + 1, 1)) });
   const dlg = h('dialog', { class: 'tutorial', 'aria-labelledby': 'tut-title', 'aria-describedby': 'tut-text' },
     h('div', { class: 'tut-head' },
-      h('p', { class: 'tut-kicker' }, 'Cómo reservar'),
-      h('button', { type: 'button', class: 'btn-link tut-skip', onclick: () => close() }, 'Saltar guía')),
-    stage, dots, counter,
-    h('div', { class: 'tut-actions' }, back, next));
+      h('div', {}, h('p', { class: 'tut-kicker' }, 'Cómo reservar'), counter),
+      h('button', { type: 'button', class: 'tut-close', 'aria-label': 'Cerrar la guía', onclick: () => close() }, '✕')),
+    stage,
+    h('div', { class: 'tut-foot' }, dots, h('div', { class: 'tut-actions' }, back, next)));
 
   function show(n, dir = 0) {
     i = Math.max(0, Math.min(list.length - 1, n));
@@ -112,6 +113,7 @@ export function openTutorial(config) {
       h('p', { id: 'tut-text', class: 'tut-text' }, s.text));
     stage.replaceChildren(panel);
     counter.textContent = `Paso ${i + 1} de ${list.length}`;
+    stage.scrollTop = 0;
     [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
     back.hidden = i === 0;
     next.textContent = i === list.length - 1 ? 'Empezar a reservar' : 'Siguiente';
@@ -126,6 +128,7 @@ export function openTutorial(config) {
     markSeen();
     dlg.remove();
     document.querySelector('.help-btn')?.focus({ preventScroll: true });
+    document.querySelector('.tut-invite')?.remove();
   });
   // Tocar fuera de la guía también la cierra.
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
@@ -148,8 +151,8 @@ export function openTutorial(config) {
   show(0);
 }
 
-/** Botón "¿Cómo funciona?" del encabezado y apertura automática la primera vez. */
-export function setupTutorial(config, { autoOpen }) {
+/** Botón "¿Cómo funciona?" del encabezado. */
+export function setupTutorial(config) {
   const bar = document.querySelector('.topbar .wrap');
   if (bar && !bar.querySelector('.help-btn')) {
     bar.append(h('button', { type: 'button', class: 'help-btn', 'aria-label': '¿Cómo funciona? Guía para reservar', onclick: () => openTutorial(config) },
@@ -157,5 +160,18 @@ export function setupTutorial(config, { autoOpen }) {
       h('span', { class: 'help-long' }, '¿Cómo funciona?'),
       h('span', { class: 'help-short', 'aria-hidden': 'true' }, 'Ayuda')));
   }
-  if (autoOpen && !seen()) openTutorial(config);
+}
+
+/**
+ * Tarjeta chica que ofrece la guía la primera vez, sin tapar la página.
+ * "Saltar" la oculta para siempre en ese teléfono; null si ya la vio o la salteó.
+ */
+export function tutorialInvite(config) {
+  if (seen()) return null;
+  const card = h('aside', { class: 'tut-invite', 'aria-label': 'Guía para reservar' },
+    h('p', {}, h('strong', {}, '¿Es tu primera vez?'), ' Te mostramos cómo se reserva en 5 pasos cortos.'),
+    h('div', { class: 'tut-invite-actions' },
+      h('button', { type: 'button', class: 'btn-small', onclick: () => openTutorial(config) }, 'Ver cómo funciona'),
+      h('button', { type: 'button', class: 'btn-link', onclick: () => { markSeen(); card.remove(); } }, 'Saltar')));
+  return card;
 }

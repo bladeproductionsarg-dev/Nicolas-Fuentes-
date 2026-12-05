@@ -100,6 +100,8 @@ const ICONS = {
   chat: '<path d="M4 15.5 5 12.6A6.5 6.5 0 1 1 7.4 15l-3.4.5z"/>',
   left: '<path d="M12.5 4.5 7 10l5.5 5.5"/>',
   right: '<path d="M7.5 4.5 13 10l-5.5 5.5"/>',
+  music: '<path d="M7.5 14.5V5l8-1.5v9.5"/><circle cx="5.5" cy="14.5" r="2"/><circle cx="13.5" cy="13" r="2"/>',
+  people: '<circle cx="7.5" cy="6.5" r="2.5"/><path d="M2.5 16c.4-2.8 2.4-4.5 5-4.5s4.6 1.7 5 4.5"/><circle cx="14" cy="7.5" r="2"/><path d="M13.5 11.6c2 .1 3.6 1.5 4 3.9"/>',
 };
 /** Ícono SVG de trazo, decorativo. */
 export function icon(name) {

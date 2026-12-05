@@ -126,6 +126,10 @@ function tripCard(t, { next = false, onChange } = {}) {
     h('div', { class: 'when' }, `${t.time} h`, h('span', { class: 'hint' }, ` → llega ${t.arrival} h`)),
     h('div', { class: 'who' }, t.passengerName, ' ', h('span', { class: 'hint' }, `· ${t.code}`)),
     h('p', {}, h('span', { class: `pill ${pcls}` }, plabel), ' ', statusPill),
+    t.passengers || t.playlistUrl ? h('p', { class: 'trip-extras' },
+      t.passengers ? h('span', { class: 'pill' }, icon('people'), t.passengers === 1 ? '1 pasajero' : `${t.passengers} pasajeros`) : null,
+      t.playlistUrl ? h('a', { class: 'btn btn-small btn-music', href: t.playlistUrl, target: '_blank', rel: 'noopener noreferrer' },
+        icon('music'), `Playlist${t.playlistService ? ` de ${t.playlistService}` : ''}`) : null) : null,
     h('dl', {},
       h('dt', {}, 'Duración'), h('dd', {}, `${durationLabel(t.durationMin)}${t.distanceKm ? ` · ${kmLabel(t.distanceKm)}` : ''}`),
       h('dt', {}, 'Importe'), h('dd', {}, t.tollLabel ? `${t.totalLabel} (viaje ${t.tripLabel} + peajes ${t.tollLabel})` : t.totalLabel),
@@ -203,7 +207,7 @@ async function renderAgenda() {
 
 // ───────── Cargar viaje telefónico ─────────
 function renderNewTrip() {
-  const f = { date: config.today, time: '09:00', paymentStatus: 'cash' };
+  const f = { date: config.today, time: '09:00', paymentStatus: 'cash', passengers: '1' };
   let quote = null;
   const out = h('div', { 'aria-live': 'polite' });
   const quoteBox = h('div', { 'aria-live': 'polite' });
@@ -254,6 +258,7 @@ function renderNewTrip() {
     try {
       const body = {
         date: f.date, time: f.time, name: f.name, phone: f.phone, notes: f.notes, paymentStatus: f.paymentStatus,
+        passengers: Number(f.passengers) || 1, playlist: (f.playlist || '').trim() || undefined,
         total: f.total, durationMin: Number(f.durationMin),
         ...(quote ? { quoteId: quote.id } : { origin: f.origin?.text || $('#origen')?.value, destination: f.dest?.text || $('#destino')?.value }),
       };
@@ -274,6 +279,7 @@ function renderNewTrip() {
         h('div', {}, ...inp('time', 'Hora de salida', { type: 'time', value: f.time, step: '300', required: true }))),
       ...inp('name', 'Nombre del pasajero', { type: 'text', required: true }),
       ...inp('phone', 'Celular del pasajero', { type: 'tel', inputmode: 'tel', placeholder: '11 2345 6789', required: true }),
+      ...inp('passengers', 'Cantidad de pasajeros', { type: 'number', min: '1', max: String(config.maxPassengers || 4), step: '1', inputmode: 'numeric', value: f.passengers }),
       origin.el, dest.el,
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: calc }, 'Calcular distancia, duración y precio')),
       quoteBox,
@@ -284,6 +290,7 @@ function renderNewTrip() {
         h('legend', { class: 'label' }, 'Pago'),
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'pago', value: 'cash', checked: true, onchange: () => { f.paymentStatus = 'cash'; } }), 'Se cobra en el viaje'),
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'pago', value: 'paid_offline', onchange: () => { f.paymentStatus = 'paid_offline'; } }), 'Ya está pagado')),
+      ...inp('playlist', 'Playlist del pasajero (opcional)', { type: 'url', inputmode: 'url', placeholder: 'https://open.spotify.com/playlist/…' }),
       ...inp('notes', 'Notas (opcional)', { type: 'text' }),
       out,
       h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn-primary' }, 'Guardar viaje'))));
@@ -590,6 +597,7 @@ async function renderSettings() {
           businessName: v.businessName, businessPhone: v.businessPhone || null, driverPhone: v.driverPhone || null,
           ratePerKm: Number(v.ratePerKm),
           minNoticeMin: Number(v.minNoticeMin), holdMin: Number(v.holdMin), horizonDays: Number(v.horizonDays),
+          maxPassengers: Number(v.maxPassengers),
         },
       });
       out.replaceChildren(h('div', { class: 'notice ok', role: 'status' }, 'Ajustes guardados. La nueva tarifa se aplica a los viajes que se coticen desde ahora; los ya reservados mantienen su precio.'));
@@ -611,6 +619,7 @@ async function renderSettings() {
       ...field('minNoticeMin', 'Anticipación mínima (minutos)', 'No se puede reservar un viaje que sale antes de este tiempo.', { type: 'number', min: '0', step: '15', inputmode: 'numeric' }),
       ...field('holdMin', 'Tiempo para pagar (minutos)', 'Mientras el pasajero paga, el horario queda retenido este tiempo (entre 5 y 60).', { type: 'number', min: '5', max: '60', inputmode: 'numeric' }),
       ...field('horizonDays', 'Días hacia adelante que se pueden reservar', null, { type: 'number', min: '1', max: '365', inputmode: 'numeric' }),
+      ...field('maxPassengers', 'Pasajeros como máximo por viaje', 'El pasajero elige cuántos viajan, hasta este número.', { type: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric' }),
       ...field('businessName', 'Nombre del servicio', 'Aparece arriba en la página de reservas y en los mensajes.', { type: 'text' }),
       ...field('businessPhone', 'Teléfono de contacto para pasajeros (opcional)', null, { type: 'tel', inputmode: 'tel' }),
       ...field('driverPhone', 'Tu celular para recibir avisos de viajes', 'Código de área sin 0 y número sin 15. Ej.: 11 2345 6789.', { type: 'tel', inputmode: 'tel' }),

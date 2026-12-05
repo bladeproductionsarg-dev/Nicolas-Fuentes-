@@ -108,8 +108,8 @@ test('dos pasajeros intentan reservar horarios superpuestos al mismo tiempo: sol
   const qb = await env.call('POST', '/api/quote', { originId: 'demo-3', destinationId: 'demo-4', date, time: '11:00' });
   assert.ok(qa.data.fit.ok && qb.data.fit.ok);
   const [a, b] = await Promise.all([
-    env.call('POST', '/api/bookings', { quoteId: qa.data.quote.id, date, time: '10:00', name: 'Ana', phone: '11 1111 2222' }),
-    env.call('POST', '/api/bookings', { quoteId: qb.data.quote.id, date, time: '11:00', name: 'Beto', phone: '11 3333 4444' }),
+    env.call('POST', '/api/bookings', { quoteId: qa.data.quote.id, date, time: '10:00', name: 'Ana', phone: '11 1111 2222', passengers: 2 }),
+    env.call('POST', '/api/bookings', { quoteId: qb.data.quote.id, date, time: '11:00', name: 'Beto', phone: '11 3333 4444', passengers: 2 }),
   ]);
   const statuses = [a.status, b.status].sort();
   assert.deepEqual(statuses, [201, 409]);
@@ -119,7 +119,7 @@ test('dos pasajeros intentan reservar horarios superpuestos al mismo tiempo: sol
 
   // Seis personas tocan "Pagar" a la vez para el mismo horario: una sola retención.
   const qs = await Promise.all(Array.from({ length: 6 }, () => env.call('POST', '/api/quote', { originId: 'demo-5', destinationId: 'demo-6', date, time: '16:00' })));
-  const many = await Promise.all(qs.map((q, i) => env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time: '16:00', name: `Persona ${i}`, phone: '11 1234 5678' })));
+  const many = await Promise.all(qs.map((q, i) => env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time: '16:00', name: `Persona ${i}`, phone: '11 1234 5678', passengers: 2 })));
   assert.equal(many.filter((r) => r.status === 201).length, 1);
   assert.equal(many.filter((r) => r.status === 409).length, 5);
 
@@ -151,7 +151,7 @@ test('un viaje demasiado largo para el hueco elegido ofrece horarios cercanos qu
   assert.ok(q.data.fit.suggestions.length > 0);
   // La sugerencia realmente sirve: se puede reservar.
   const s = q.data.fit.suggestions[0];
-  const b = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date: s.date, time: s.time, name: 'Carlos', phone: '11 5555 6666' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date: s.date, time: s.time, name: 'Carlos', phone: '11 5555 6666', passengers: 2 });
   assert.equal(b.status, 201);
 
   // Salir a las 19:00 un viaje de 5 h termina fuera del horario de trabajo.
@@ -159,7 +159,7 @@ test('un viaje demasiado largo para el hueco elegido ofrece horarios cercanos qu
   assert.equal(late.data.fit.reason, 'too_long');
 
   // Y si igual intenta reservar ese horario, el servidor lo vuelve a verificar.
-  const forced = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time: '10:00', name: 'Carlos', phone: '11 5555 6666' });
+  const forced = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time: '10:00', name: 'Carlos', phone: '11 5555 6666', passengers: 2 });
   assert.equal(forced.status, 409);
 });
 
@@ -241,7 +241,7 @@ test('un cambio de tarifa no modifica un viaje ya cotizado o reservado', async (
   resetNow();
   const q = await env.call('POST', '/api/quote', { originId: 'demo-1', destinationId: 'demo-3', date: '2026-12-10', time: '10:00' });
   await env.db.query('UPDATE settings SET rate_per_km = 5000');
-  const b = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date: '2026-12-10', time: '10:00', name: 'Dora', phone: '11 2222 3333' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: q.data.quote.id, date: '2026-12-10', time: '10:00', name: 'Dora', phone: '11 2222 3333', passengers: 2 });
   const v = await env.call('GET', `/api/bookings/${b.data.code}?t=${b.data.token}`);
   assert.equal(v.data.total, q.data.quote.total);
   assert.equal(v.data.rateLabel, '$1.000');

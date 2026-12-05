@@ -260,7 +260,7 @@ export function driverRoutes(deps, auth) {
     }
     if ('pickupAvoidTolls' in b) patch.pickup_avoid_tolls = b.pickupAvoidTolls === true;
     if ('avoidUnpaved' in b) patch.avoid_unpaved = b.avoidUnpaved === true;
-    for (const [k, col] of [['ratePerKm', 'rate_per_km'], ['marginMin', 'margin_min'], ['bufferPct', 'buffer_pct'], ['bufferMin', 'buffer_min'], ['slotStepMin', 'slot_step_min'], ['minNoticeMin', 'min_notice_min'], ['holdMin', 'hold_min'], ['horizonDays', 'horizon_days']]) {
+    for (const [k, col] of [['ratePerKm', 'rate_per_km'], ['marginMin', 'margin_min'], ['bufferPct', 'buffer_pct'], ['bufferMin', 'buffer_min'], ['slotStepMin', 'slot_step_min'], ['minNoticeMin', 'min_notice_min'], ['holdMin', 'hold_min'], ['horizonDays', 'horizon_days'], ['maxPassengers', 'max_passengers']]) {
       if (k in b) patch[col] = Number(b[k]);
     }
     try {
@@ -408,7 +408,7 @@ export function driverRoutes(deps, auth) {
 
 const FIELD_LABELS = {
   business_name: 'Nombre del servicio', rate_per_km: 'Tarifa por kilómetro', margin_min: 'Margen entre viajes', buffer_pct: 'Colchón por contratiempos (%)', buffer_min: 'Colchón mínimo (minutos)',
-  slot_step_min: 'Intervalo de horarios', min_notice_min: 'Anticipación mínima', hold_min: 'Tiempo para pagar', horizon_days: 'Días hacia adelante',
+  slot_step_min: 'Intervalo de horarios', min_notice_min: 'Anticipación mínima', hold_min: 'Tiempo para pagar', horizon_days: 'Días hacia adelante', max_passengers: 'Pasajeros como máximo',
 };
 
 async function reviewCount(db) {
@@ -465,6 +465,7 @@ function settingsView(s, cfg) {
     minNoticeMin: s.min_notice_min,
     holdMin: s.hold_min,
     horizonDays: s.horizon_days,
+    maxPassengers: s.max_passengers,
     integrations: {
       maps: cfg.demo.maps ? 'demo' : cfg.maps.provider === 'google' ? 'google' : 'osm',
       payments: cfg.demo.payments ? 'demo' : 'mercadopago',

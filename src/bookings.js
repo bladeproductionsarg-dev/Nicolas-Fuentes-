@@ -12,6 +12,7 @@ import {
 } from './time.js';
 
 import { AppError } from './errors.js';
+import { parsePassengers, parsePlaylist, playlistService } from './extras.js';
 
 export { AppError };
 
@@ -229,6 +230,8 @@ export async function createBookingAndCheckout(deps, input) {
   const phone = normalizeArPhone(input.phone);
   if (!phone) throw new AppError(400, 'phone', 'Revisá el celular: escribí el código de área sin 0 y el número sin 15. Por ejemplo: 11 2345 6789.', { field: 'phone' });
   if (!cfg.paymentMethods.includes('mercadopago')) throw new AppError(400, 'payment_method', 'Ese medio de pago no está habilitado.');
+  const passengers = parsePassengers(input.passengers, (await getSettings(db)).max_passengers);
+  const playlist = parsePlaylist(input.playlist);
 
   let booking;
   try {
@@ -262,13 +265,14 @@ export async function createBookingAndCheckout(deps, input) {
             `INSERT INTO bookings (code, access_token, source, status, start_at, end_at, occupied, hold_expires_at,
                                    passenger_name, passenger_phone, origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng,
                                    distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id,
-                                   route_label, trip_ars, toll_ars, tolls, road_hits)
-             VALUES ($1,$2,'web','hold',$3,$4,tstzrange($3,$5),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                                   route_label, trip_ars, toll_ars, tolls, road_hits, passengers, playlist_url)
+             VALUES ($1,$2,'web','hold',$3,$4,tstzrange($3,$5),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
              RETURNING *`,
             [newCode(), newToken(), start, fit.end, fit.occEnd, holdUntil, name, phone,
               quote.origin_label, quote.origin_lat, quote.origin_lng, quote.dest_label, quote.dest_lat, quote.dest_lng,
               quote.distance_km, quote.duration_min, quote.rate_per_km, price.total, settings.margin_min, quote.id,
-              quote.route_label, price.trip, price.toll, JSON.stringify(price.items), JSON.stringify(quote.road_hits || [])],
+              quote.route_label, price.trip, price.toll, JSON.stringify(price.items), JSON.stringify(quote.road_hits || []),
+              passengers, playlist],
           );
           return rows[0];
         } catch (err) {
@@ -548,6 +552,9 @@ export async function bookingPublicView(deps, b) {
     totalLabel: formatArs(b.total_ars),
     passengerName: b.passenger_name,
     passengerPhoneLabel: formatPhone(b.passenger_phone),
+    passengers: b.passengers,
+    playlistUrl: b.playlist_url,
+    playlistService: b.playlist_url ? playlistService(b.playlist_url) : null,
     demoPayment: chk?.provider === 'demo',
     holdExpiresAt: status === 'hold' ? b.hold_expires_at : null,
     holdExpiresLabel: status === 'hold' ? formatTime(b.hold_expires_at) : null,
@@ -574,6 +581,9 @@ export function driverBookingView(b) {
     passengerName: b.passenger_name,
     passengerPhone: b.passenger_phone,
     passengerPhoneLabel: formatPhone(b.passenger_phone),
+    passengers: b.passengers,
+    playlistUrl: b.playlist_url,
+    playlistService: b.playlist_url ? playlistService(b.playlist_url) : null,
     origin: b.origin_label,
     originLat: b.origin_lat,
     originLng: b.origin_lng,
@@ -618,6 +628,8 @@ export async function createDriverTrip({ db }, input) {
   if (!phone) throw new AppError(400, 'phone', 'Revisá el celular (código de área sin 0 y número sin 15).', { field: 'phone' });
   const start = localToDate(input.date, input.time);
   const settings = await getSettings(db);
+  const passengers = parsePassengers(input.passengers, settings.max_passengers, { required: false });
+  const playlist = parsePlaylist(input.playlist);
   let quote = null;
   if (input.quoteId) {
     const { rows } = await db.query('SELECT * FROM quotes WHERE id = $1', [input.quoteId]);
@@ -649,14 +661,15 @@ export async function createDriverTrip({ db }, input) {
           `INSERT INTO bookings (code, access_token, source, status, payment_status, start_at, end_at, occupied,
                                  passenger_name, passenger_phone, origin_label, origin_lat, origin_lng, dest_label, dest_lat, dest_lng,
                                  distance_km, duration_min, rate_per_km, total_ars, margin_min, quote_id, notes, confirmed_at,
-                                 route_label, trip_ars, toll_ars, tolls, road_hits)
-           VALUES ($1,$2,'driver','confirmed',$3,$4,$5,tstzrange($4,$6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
+                                 route_label, trip_ars, toll_ars, tolls, road_hits, passengers, playlist_url)
+           VALUES ($1,$2,'driver','confirmed',$3,$4,$5,tstzrange($4,$6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
            RETURNING *`,
           [newCode(), newToken(), payment, start, end, occEnd, name, phone,
             origin, quote?.origin_lat ?? null, quote?.origin_lng ?? null, dest, quote?.dest_lat ?? null, quote?.dest_lng ?? null,
             quote?.distance_km ?? null, durationMin, quote?.rate_per_km ?? null, total, settings.margin_min, quote?.id ?? null,
             String(input.notes || '').slice(0, 500) || null, clockNow(),
-            quote?.route_label ?? null, driverPrice?.trip ?? null, driverPrice?.toll ?? 0, JSON.stringify(driverPrice?.items ?? []), JSON.stringify(quote?.road_hits ?? [])],
+            quote?.route_label ?? null, driverPrice?.trip ?? null, driverPrice?.toll ?? 0, JSON.stringify(driverPrice?.items ?? []), JSON.stringify(quote?.road_hits ?? []),
+            passengers, playlist],
         );
         return driverBookingView(rows[0]);
       } catch (err) {

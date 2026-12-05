@@ -44,7 +44,7 @@ test('8:30 con otra reserva a las 9:15 (5 min de margen y 5 min hasta el próxim
   assert.ok(!internas.availability.slots.some((s) => s.time === '08:30'), 'internas: 8:30 + 37 + 5 + 5 = 9:17');
 
   // Se reserva por autopista: el total cobrado (y enviado al pago) es viaje + peaje, una sola vez.
-  const b = await env.call('POST', '/api/bookings', { quoteId: auto.quote.id, date, time: '08:30', name: 'Rosa', phone: '11 2345 6789' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: auto.quote.id, date, time: '08:30', name: 'Rosa', phone: '11 2345 6789', passengers: 2 });
   assert.equal(b.status, 201, JSON.stringify(b.data));
   const { rows: [bk] } = await env.db.query('SELECT * FROM bookings WHERE code = $1', [b.data.code]);
   assert.equal(Number(bk.total_ars), auto.quote.trip + 1200);
@@ -63,7 +63,7 @@ test('peaje sin importe: "a confirmar", no se puede pagar ese camino y se ofrece
   assert.equal(auto.quote.tollPending, true);
   assert.equal(auto.quote.tolls[0].amountLabel, 'Peaje a confirmar');
   assert.equal(internas.quote.tollPending, false);
-  const b = await env.call('POST', '/api/bookings', { quoteId: auto.quote.id, date: '2026-12-16', time: '10:00', name: 'Rosa', phone: '11 2345 6789' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: auto.quote.id, date: '2026-12-16', time: '10:00', name: 'Rosa', phone: '11 2345 6789', passengers: 2 });
   assert.equal(b.status, 409);
   assert.equal(b.data.error, 'toll_pending');
   await env.call('PUT', `/api/chofer/peajes/${p.id}`, { rates: [{ direction: 'ambos', amount: 1200 }] }, { cookie });
@@ -93,7 +93,7 @@ test('importe por sentido y franja horaria (hora pico)', async () => {
 test('pago pendiente y luego aprobado, con dos celulares distintos: cada uno recibe su aviso una sola vez', async () => {
   await env.call('PUT', '/api/chofer/ajustes', { driverPhone: '11 1111 1111' }, { cookie });
   const r = await routes('2026-12-18');
-  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[0].quote.id, date: '2026-12-18', time: '10:00', name: 'Marta', phone: '11 2222 2222' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[0].quote.id, date: '2026-12-18', time: '10:00', name: 'Marta', phone: '11 2222 2222', passengers: 2 });
   assert.equal(b.status, 201);
   const pend = await env.call('POST', `/api/demo/checkout/${checkoutIdOf(b)}`, { outcome: 'pending', notifyTimes: 2 });
   assert.equal(pend.status, 200);
@@ -126,7 +126,7 @@ test('pago pendiente y luego aprobado, con dos celulares distintos: cada uno rec
 
 test('una notificación de pago aprobada que llega tres veces genera una sola confirmación y un aviso por destinatario', async () => {
   const r = await routes('2026-12-19');
-  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[1].quote.id, date: '2026-12-19', time: '11:00', name: 'Luis', phone: '11 2222 3333' });
+  const b = await env.call('POST', '/api/bookings', { quoteId: r.data.options[1].quote.id, date: '2026-12-19', time: '11:00', name: 'Luis', phone: '11 2222 3333', passengers: 2 });
   const res = await env.call('POST', `/api/demo/checkout/${checkoutIdOf(b)}`, { outcome: 'approve', notifyTimes: 3 });
   assert.deepEqual(res.data.results, ['confirmed', 'already_confirmed', 'already_confirmed']);
   const { rows } = await env.db.query('SELECT recipient FROM notifications n JOIN bookings b ON b.id = n.booking_id WHERE b.code = $1', [b.data.code]);

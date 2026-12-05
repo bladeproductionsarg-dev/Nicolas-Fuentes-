@@ -54,7 +54,7 @@ export async function startEnv({ cfgOverrides = {}, payments, mpFetch, messenger
   async function hold({ originId = 'demo-1', destinationId = 'demo-2', date = '2026-12-03', time = '10:00', name = 'Rosa Pérez', phone = '11 2345 6789' } = {}) {
     const q = await call('POST', '/api/quote', { originId, destinationId, date, time });
     if (q.status !== 200) throw new Error(`quote ${q.status} ${JSON.stringify(q.data)}`);
-    const b = await call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time, name, phone });
+    const b = await call('POST', '/api/bookings', { quoteId: q.data.quote.id, date, time, name, phone, passengers: 2 });
     return { quote: q.data, booking: b };
   }
 

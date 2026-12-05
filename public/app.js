@@ -1,7 +1,7 @@
 // Página del pasajero: día → recorrido → horarios para ese recorrido → revisar y pagar → estado de la reserva.
 // Los horarios que se ofrecen ya están calculados para el recorrido: el chofer llega a buscarlo a tiempo
 // y después llega a su viaje siguiente.
-import { setupTutorial } from './tutorial.js';
+import { setupTutorial, tutorialInvite } from './tutorial.js';
 import { api, h, $, fill, animate, icon, checkIcon, routeMap, money, kmLabel, durationLabel, longDate, monthName, addressField, demoBanner } from './ui.js';
 
 const KEY = 'reserva-v2';
@@ -83,6 +83,7 @@ async function renderDay() {
     stepper(1),
     h('h2', { 'data-focus': true }, '¿Qué día querés viajar?'),
     h('p', { class: 'lead' }, 'Elegí el día en el calendario. Después te mostramos los horarios en que te podemos buscar para tu recorrido.'),
+    tutorialInvite(config),
     calBox, next, live,
   );
 
@@ -419,6 +420,40 @@ function renderReview() {
   const phoneErr = h('p', { class: 'field-error', id: 'cel-error', hidden: true });
   const name = h('input', { type: 'text', id: 'nombre', autocomplete: 'name', value: state.name || '', 'aria-describedby': 'nombre-error', oninput: (e) => { state.name = e.target.value; save(); } });
   const phone = h('input', { type: 'tel', id: 'cel', autocomplete: 'tel-national', inputmode: 'tel', value: state.phone || '', 'aria-describedby': 'cel-hint cel-error', oninput: (e) => { state.phone = e.target.value; save(); } });
+  // Cantidad de pasajeros: obligatoria, sin valor elegido de antemano.
+  const maxPax = config.maxPassengers || 4;
+  if (state.passengers > maxPax) state.passengers = null;
+  const paxErr = h('p', { class: 'field-error', id: 'pax-error', hidden: true });
+  const paxButtons = Array.from({ length: maxPax }, (_, k) => k + 1).map((n) => h('button', {
+    type: 'button', class: 'pax', role: 'radio', 'aria-checked': state.passengers === n ? 'true' : 'false',
+    'aria-label': n === 1 ? '1 pasajero' : `${n} pasajeros`,
+    onclick: () => { state.passengers = n; save(); paintPax(); setErr(paxGroup, paxErr, null); },
+  }, String(n)));
+  const paxGroup = h('div', { class: 'pax-group', role: 'radiogroup', 'aria-labelledby': 'pax-label', 'aria-describedby': 'pax-hint pax-error' }, paxButtons);
+  function paintPax() {
+    paxButtons.forEach((b, k) => {
+      const on = state.passengers === k + 1;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.tabIndex = on || (!state.passengers && k === 0) ? 0 : -1;
+    });
+  }
+  paintPax();
+  paxGroup.addEventListener('keydown', (e) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const n = Math.min(maxPax, Math.max(1, (state.passengers || 0) + d));
+    paxButtons[n - 1].click();
+    paxButtons[n - 1].focus();
+  });
+  // Playlist opcional: el link que se copia con "Compartir" en la app de música.
+  const listErr = h('p', { class: 'field-error', id: 'lista-error', hidden: true });
+  const playlist = h('input', {
+    type: 'url', id: 'lista', inputmode: 'url', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+    placeholder: 'https://open.spotify.com/playlist/…', value: state.playlist || '', 'aria-describedby': 'lista-hint lista-error',
+    oninput: (e) => { state.playlist = e.target.value; save(); setErr(playlist, listErr, null); },
+  });
   const methods = config.paymentMethods;
   // Total a pagar = viaje + peajes del camino elegido (a la hora elegida). El servidor lo vuelve a calcular.
   let total = state.slotTotal ?? (q.trip + q.toll);
@@ -462,7 +497,10 @@ function renderReview() {
     e.preventDefault();
     setErr(name, nameErr, null);
     setErr(phone, phoneErr, null);
+    setErr(paxGroup, paxErr, null);
+    setErr(playlist, listErr, null);
     errors.replaceChildren();
+    if (!state.passengers) { setErr(paxGroup, paxErr, 'Elegí cuántos pasajeros viajan.'); paxButtons[0].focus(); return; }
     if ((state.name || '').trim().length < 2) { setErr(name, nameErr, 'Escribí tu nombre.'); name.focus(); return; }
     if ((state.phone || '').replace(/\D/g, '').length < 10) { setErr(phone, phoneErr, 'Escribí el celular con código de área. Por ejemplo: 11 2345 6789.'); phone.focus(); return; }
     payBtn.disabled = true;
@@ -471,7 +509,10 @@ function renderReview() {
       // El servidor vuelve a verificar el viaje completo contra la agenda y retiene el turno.
       const data = await api('/api/bookings', {
         method: 'POST',
-        body: { quoteId: q.id, date: state.date, time: state.time, name: state.name, phone: state.phone, replace: state.booking || undefined },
+        body: {
+          quoteId: q.id, date: state.date, time: state.time, name: state.name, phone: state.phone,
+          passengers: state.passengers, playlist: (state.playlist || '').trim() || undefined, replace: state.booking || undefined,
+        },
       });
       state.booking = { code: data.code, token: data.token };
       save();
@@ -482,6 +523,8 @@ function renderReview() {
       payBtn.textContent = payLabel();
       if (err.field === 'name') { setErr(name, nameErr, err.message); name.focus(); return; }
       if (err.field === 'phone') { setErr(phone, phoneErr, err.message); phone.focus(); return; }
+      if (err.field === 'passengers') { setErr(paxGroup, paxErr, err.message); paxButtons[0].focus(); return; }
+      if (err.field === 'playlist') { setErr(playlist, listErr, err.message); playlist.focus(); return; }
       if (err.code === 'quote_expired' || err.code === 'quote_missing' || err.code === 'toll_pending') { go('horarios'); return; }
       if (err.code === 'not_available') {
         errors.replaceChildren(unavailableNotice(err));
@@ -510,11 +553,18 @@ function renderReview() {
         tollRow,
         totalRow)),
     h('form', { class: 'card', onsubmit: submit, novalidate: true },
+      h('h3', { id: 'pax-label' }, '¿Cuántos pasajeros viajan?'),
+      h('p', { class: 'hint', id: 'pax-hint' }, `Contándote a vos. En el auto entran hasta ${maxPax}.`),
+      paxGroup, paxErr,
       h('h3', {}, 'Tus datos de contacto'),
       h('label', { for: 'nombre' }, 'Nombre y apellido'), name, nameErr,
       h('label', { for: 'cel' }, 'Celular'),
       h('p', { class: 'hint', id: 'cel-hint' }, `Con código de área, sin 0 ni 15. Ejemplo: 11 2345 6789.${!config.whatsapp ? ' El chofer lo usa para comunicarse con vos.' : ' Te avisamos por WhatsApp.'}`),
       phone, phoneErr, phoneEcho,
+      h('h3', {}, 'Música para el viaje'),
+      h('label', { for: 'lista' }, 'Link de tu playlist (opcional)'),
+      h('p', { class: 'hint', id: 'lista-hint' }, 'En Spotify, YouTube Music, Apple Music u otra app, tocá "Compartir" en la playlist, copiá el link y pegalo acá. El chofer la pone durante el viaje.'),
+      playlist, listErr,
       h('h3', {}, 'Pago'),
       h('p', {}, methods.length === 1 ? `Pagás con ${methods[0].label}.` : 'Medios de pago disponibles:'),
       methods.length > 1 ? h('ul', {}, methods.map((m) => h('li', {}, m.label))) : null,
@@ -583,6 +633,8 @@ async function renderStatus() {
       b.distanceKm !== null ? row('Distancia', kmLabel(b.distanceKm)) : null,
       row('Viaje', b.tripLabel),
       row('Peajes', b.tollLabel || 'Sin peajes'),
+      b.passengers ? row('Pasajeros', String(b.passengers)) : null,
+      b.playlistUrl ? row('Música', h('a', { href: b.playlistUrl, target: '_blank', rel: 'noopener noreferrer' }, `Tu playlist de ${b.playlistService || 'música'}`)) : null,
       row('Celular para avisos', b.passengerPhoneLabel),
       row(b.status === 'confirmed' ? 'Total abonado' : 'Total a pagar', b.totalLabel, 'total')));
   // En demo no sale ningún mensaje real: se dice claramente.
@@ -723,8 +775,8 @@ async function start() {
 
   const onStatus = location.pathname.startsWith('/reserva/');
   const paso = new URLSearchParams(location.search).get('paso');
-  // Guía para pasajeros nuevos: sola la primera vez que se entra a la página de inicio.
-  setupTutorial(config, { autoOpen: !onStatus && !paso && !state.date });
+  // Guía para pasajeros nuevos: botón "Ayuda" siempre; la primera vez, además, una tarjeta que la ofrece.
+  setupTutorial(config);
   if (onStatus) return renderStatus();
   state.step = paso || state.step || 'dia';
   history.replaceState({ step: state.step }, '', state.step === 'dia' ? '/' : `/?paso=${state.step}`);
