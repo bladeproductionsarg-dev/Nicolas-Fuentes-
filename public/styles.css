@@ -150,7 +150,7 @@ button:disabled { cursor: not-allowed; }
 label, .label { display: block; font-weight: 500; font-size: 1rem; margin: 1.1rem 0 .35rem; color: var(--ink); }
 .field:first-child > label { margin-top: 0; }
 .hint { color: var(--ink-3); font-size: .875rem; margin: -.1rem 0 .45rem; }
-input[type=text], input[type=tel], input[type=password], input[type=number], input[type=date], input[type=time], select, textarea {
+input[type=text], input[type=tel], input[type=url], input[type=password], input[type=number], input[type=date], input[type=time], select, textarea {
   font: inherit; font-size: 1.0625rem; width: 100%; min-height: 3rem; padding: .6rem .85rem;
   border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--paper); color: var(--ink);
   transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
@@ -346,7 +346,8 @@ dialog.tutorial::backdrop { background: rgba(17, 24, 39, .45); }
 .tut-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-bottom: .6rem; border-bottom: 1px solid var(--line); }
 .tut-kicker { margin: 0; font-size: 1rem; font-weight: 600; color: var(--ink); }
 .tut-close { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font-size: 1rem; line-height: 1; }
-.tut-stage { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: .5rem; }
+.tut-stage { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: .5rem; display: flex; flex-direction: column; }
+.tut-panel { margin-block: auto; }
 .tut-foot { flex: none; padding-top: .5rem; }
 .tut-invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin: 0 0 1rem; padding: .8rem 1rem; border-radius: var(--r); background: var(--paper); border: 1px solid var(--line); }
 .tut-invite p { margin: 0; flex: 1 1 14rem; font-size: .9375rem; color: var(--ink-2); }
@@ -415,7 +416,7 @@ dialog.tutorial::backdrop { background: rgba(17, 24, 39, .45); }
 .pax-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); gap: .5rem; margin: .35rem 0 .25rem; max-width: 22rem; }
 .pax { min-height: 3.25rem; padding: 0; border-radius: var(--r); font-size: 1.125rem; font-weight: 600; }
 .pax.selected { background: var(--brand); border-color: var(--brand); color: #fff; box-shadow: var(--shadow-pop); }
-.pax-group[aria-invalid="true"] .pax { border-color: var(--err, #b42318); }
+.pax-group[aria-invalid="true"] .pax { border-color: var(--err); }
 .playlist-link { display: inline-flex; align-items: center; gap: .4rem; }
 .trip-extras { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .4rem 0; }
 .trip-extras .pill { display: inline-flex; align-items: center; gap: .35rem; }
